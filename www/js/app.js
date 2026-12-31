@@ -74,8 +74,65 @@ const state = {
   watchItem: null,
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
-  adsStripped: 0
+  adsStripped: 0,
+  updateInfo: null,
+  updateStatus: ''
 };
+
+const UPDATE_MANIFEST_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/version.json';
+
+async function checkForUpdate(silent = true) {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  try {
+    const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const remote = await res.json();
+    let localCode = 0;
+    let localName = '1.4.0';
+    if (plugin?.getAppVersion) {
+      const lv = await plugin.getAppVersion();
+      localCode = Number(lv?.versionCode) || 0;
+      localName = lv?.versionName || localName;
+    }
+    const remoteCode = Number(remote?.androidVersionCode) || 0;
+    if (remoteCode > localCode && remote?.androidUrl) {
+      state.updateInfo = { version: remote.androidVersion || 'new', versionCode: remoteCode, url: remote.androidUrl };
+      state.updateStatus = `Update to v${state.updateInfo.version}`;
+      toast(`New ClearTube v${state.updateInfo.version} available! Open Library to update.`);
+    } else {
+      state.updateInfo = null;
+      state.updateStatus = `Up to date (v${localName})`;
+      if (!silent) toast(`You're up to date (v${localName})!`);
+    }
+  } catch {
+    if (!silent) toast('Could not check updates right now');
+  }
+  if (state.tab === 'library') renderLibrary();
+}
+
+async function installAvailableUpdate() {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  const info = state.updateInfo;
+  if (!info?.url) return checkForUpdate(false);
+  if (!plugin?.downloadAndInstall) { toast('Updater requires the installed APK'); return; }
+  state.updateStatus = 'Downloading... 0%';
+  if (state.tab === 'library') renderLibrary();
+  try {
+    const listener = await plugin.addListener?.('updateProgress', (ev) => {
+      state.updateStatus = `Downloading... ${Number(ev?.percent) || 0}%`;
+      const btn = document.getElementById('lib-update');
+      if (btn) btn.textContent = state.updateStatus;
+    });
+    const r = await plugin.downloadAndInstall({ url: info.url });
+    listener?.remove?.();
+    if (r?.needsPermission) { state.updateStatus = 'Allow unknown apps'; toast(r.message); }
+    else { state.updateStatus = 'Installing...'; toast('Tap Update to finish!'); }
+  } catch (e) {
+    state.updateStatus = 'Retry Update';
+    toast(`Update error: ${e?.message || e}`);
+  }
+  if (state.tab === 'library') renderLibrary();
+}
 
 let hls = null;
 let chatWs = null;
@@ -103,6 +160,8 @@ function applyTheme() {
 function destroyMedia() {
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
+  const v = document.getElementById('w-video');
+  if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 
 function updateBackBtn() {
@@ -808,8 +867,8 @@ function renderWatch() {
   const video = document.getElementById('w-video');
   if (activeQ.isHls && window.Hls?.isSupported()) {
     const cfg = store.ecoMode
-      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 12, maxMaxBufferLength: 24, backBufferLength: 120, maxBufferSize: 20 * 1000 * 1000, capLevelToPlayerSize: true }
-      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 24, maxMaxBufferLength: 60, backBufferLength: 600, maxBufferSize: 50 * 1000 * 1000, capLevelToPlayerSize: true };
+      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
+      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
     if (isTw && window.Hls.DefaultConfig?.loader) {
       const BaseLoader = window.Hls.DefaultConfig.loader;
       cfg.loader = class AdStripLoader extends BaseLoader {
@@ -953,6 +1012,10 @@ function renderLibrary() {
     <div class="m-sec-head"><span>Themes</span></div>
     <div class="m-theme-grid">${THEMES.map((t) => `<button type="button" class="m-theme-btn ${store.theme === t ? 'active' : ''}" data-th="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
     <div class="m-sec-head">
+      <span>App Updates</span>
+      <button type="button" class="m-pill-btn ${state.updateInfo ? 'primary' : ''}" id="lib-update">${state.updateInfo ? `⬇ Update v${esc(state.updateInfo.version)}` : (esc(state.updateStatus) || 'Check Updates')}</button>
+    </div>
+    <div class="m-sec-head">
       <span>Data Saver / Eco Mode</span>
       <button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">${store.ecoMode ? 'ON' : 'OFF'}</button>
     </div>
@@ -969,6 +1032,7 @@ function renderLibrary() {
     <div class="m-grid">${store.history.slice(0, 12).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.addEventListener('click', () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.dataset.th}`); }));
+  pane.querySelector('#lib-update')?.addEventListener('click', () => state.updateInfo ? installAvailableUpdate() : checkForUpdate(false));
   pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Data Saver / Eco ON' : 'Balanced Mode ON'); });
   pane.querySelector('#lib-sb')?.addEventListener('click', () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); });
   pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
@@ -1084,6 +1148,7 @@ function init() {
   }
 
   loadHome('All');
+  setTimeout(() => checkForUpdate(true), 3500);
 }
 
 init();

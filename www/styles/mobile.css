@@ -55,8 +55,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: calc(8px + var(--safe-top)) 10px 8px;
-  background: color-mix(in srgb, var(--ct-surface) 92%, transparent);
-  backdrop-filter: blur(18px);
+  background: var(--ct-surface);
   border-bottom: 1px solid var(--ct-border);
   z-index: 40;
 }
@@ -629,8 +628,7 @@ html, body {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: color-mix(in srgb, var(--ct-surface-2) 95%, transparent);
-  backdrop-filter: blur(18px);
+  background: var(--ct-surface-2);
   border-top: 1px solid var(--ct-border);
 }
 .mm-art { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; }
@@ -643,8 +641,7 @@ html, body {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   padding: 6px 4px calc(6px + var(--safe-bottom));
-  background: color-mix(in srgb, var(--ct-surface) 95%, transparent);
-  backdrop-filter: blur(20px);
+  background: var(--ct-surface);
   border-top: 1px solid var(--ct-border);
   z-index: 40;
 }

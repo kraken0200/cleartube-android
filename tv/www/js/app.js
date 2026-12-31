@@ -55,8 +55,77 @@ const state = {
   twTab: 'browse', twGame: '', twStreams: [], twCats: [], twFollowStatuses: {},
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
-  hudVisible: true, chatOpen: true, adsStripped: 0
+  hudVisible: true, chatOpen: true, adsStripped: 0,
+  updateInfo: null, updatePct: -1, updateStatus: ''
 };
+
+const UPDATE_MANIFEST_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/version.json';
+
+async function checkForUpdate(silent = true) {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  try {
+    const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const remote = await res.json();
+    let localCode = 0;
+    let localName = '1.2.0';
+    if (plugin?.getAppVersion) {
+      const lv = await plugin.getAppVersion();
+      localCode = Number(lv?.versionCode) || 0;
+      localName = lv?.versionName || localName;
+    }
+    const remoteCode = Number(remote?.tvVersionCode) || 0;
+    if (remoteCode > localCode && remote?.googleTvUrl) {
+      state.updateInfo = { version: remote.tvVersion || 'new', versionCode: remoteCode, url: remote.googleTvUrl, notes: remote.notes || '' };
+      state.updateStatus = `Update available: v${state.updateInfo.version}`;
+      toast(`New ClearTube TV v${state.updateInfo.version} available! Open Library to update.`);
+    } else {
+      state.updateInfo = null;
+      state.updateStatus = `Up to date (v${localName})`;
+      if (!silent) toast(`You're up to date (v${localName})!`);
+    }
+  } catch {
+    if (!silent) toast('Could not check updates right now');
+  }
+  if (state.tab === 'library') renderLibrary();
+}
+
+async function installAvailableUpdate() {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  const info = state.updateInfo;
+  if (!info?.url) return checkForUpdate(false);
+  if (!plugin?.downloadAndInstall) {
+    toast('Updater requires the installed APK');
+    return;
+  }
+  state.updatePct = 0;
+  state.updateStatus = 'Downloading update... 0%';
+  if (state.tab === 'library') renderLibrary();
+  try {
+    const listener = await plugin.addListener?.('updateProgress', (ev) => {
+      state.updatePct = Number(ev?.percent) || 0;
+      state.updateStatus = `Downloading update... ${state.updatePct}%`;
+      const btn = document.getElementById('tvl-update');
+      if (btn) btn.textContent = state.updateStatus;
+    });
+    const r = await plugin.downloadAndInstall({ url: info.url });
+    listener?.remove?.();
+    if (r?.needsPermission) {
+      state.updatePct = -1;
+      state.updateStatus = r.message || 'Allow unknown apps, then tap Update again.';
+      toast(state.updateStatus);
+    } else {
+      state.updatePct = 100;
+      state.updateStatus = 'Opening Android installer...';
+      toast('Tap Install to finish updating!');
+    }
+  } catch (e) {
+    state.updatePct = -1;
+    state.updateStatus = `Update error: ${e?.message || e}`;
+    toast(state.updateStatus);
+  }
+  if (state.tab === 'library') renderLibrary();
+}
 
 let hls = null, chatWs = null, hudTimer = null, toastTimer = null, lastFocused = null, sbSegs = [], sbSkipped = new Set(), twObs = null;
 
@@ -464,6 +533,8 @@ function destroyWatchMedia() {
   clearTimeout(hudTimer);
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
+  const v = document.getElementById('tv-video');
+  if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 function closeWatch() {
   destroyWatchMedia(); state.watchOpen = false;
@@ -616,8 +687,8 @@ function renderWatch() {
   const video = document.getElementById('tv-video');
   if (activeQ.isHls && window.Hls?.isSupported()) {
     const cfg = store.ecoMode
-      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 12, maxMaxBufferLength: 24, backBufferLength: 120, maxBufferSize: 18 * 1000 * 1000, capLevelToPlayerSize: true }
-      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 24, maxMaxBufferLength: 60, backBufferLength: 600, maxBufferSize: 45 * 1000 * 1000, capLevelToPlayerSize: true };
+      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
+      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
     if (isTw && window.Hls.DefaultConfig?.loader) {
       const BaseLoader = window.Hls.DefaultConfig.loader;
       cfg.loader = class AdStripLoader extends BaseLoader {
@@ -705,15 +776,17 @@ function renderLibrary() {
     </section>
     <div class="tv-sec-title" style="margin-top:0">Theme Preset</div>
     <div class="chips-row">${THEMES.map((t) => `<button type="button" class="chip tv-focusable ${store.theme === t.id ? 'active' : ''}" data-th="${t.id}">${t.name}</button>`).join('')}</div>
-    <div class="tv-sec-title">Engine &amp; Performance</div>
+    <div class="tv-sec-title">Engine, Updates &amp; Performance</div>
     <div class="chips-row">
+      <button type="button" class="chip tv-focusable ${state.updateInfo ? 'primary' : ''}" id="tvl-update">${state.updateInfo ? `⬇ Update to v${esc(state.updateInfo.version)}` : (esc(state.updateStatus) || 'Check for Updates')}</button>
       <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
       <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
     </div>
     ${store.history.length ? `<div class="tv-sec-title">Watch History (${store.history.length})</div><div class="video-grid">${store.history.slice(0, 8).map(ytCardHtml).join('')}</div>` : ''}
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.textContent}`); });
-  pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Firestick Eco Mode ON (18 MB buffer)' : 'Balanced Mode ON'); };
+  pane.querySelector('#tvl-update').onclick = () => state.updateInfo ? installAvailableUpdate() : checkForUpdate(false);
+  pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Firestick Eco Mode ON (16 MB buffer)' : 'Balanced Mode ON (60fps zero-blur)'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); };
   pane.querySelectorAll('[data-yt-play]').forEach((b) => b.onclick = () => openYtVideo(b.dataset.ytPlay, b.dataset.ytT, b.dataset.ytC));
 }
@@ -778,5 +851,6 @@ function init() {
   }
 
   loadHome('All');
+  setTimeout(() => checkForUpdate(true), 3500);
 }
 init();

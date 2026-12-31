@@ -1,0 +1,135 @@
+package com.cleartube.tv;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+@CapacitorPlugin(name = "ClearTubeUpdater")
+public class ClearTubeUpdater extends Plugin {
+
+    @PluginMethod
+    public void getAppVersion(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? info.getLongVersionCode()
+                : info.versionCode;
+            JSObject ret = new JSObject();
+            ret.put("versionName", info.versionName != null ? info.versionName : "1.0.0");
+            ret.put("versionCode", code);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Could not read version: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void downloadAndInstall(PluginCall call) {
+        final String rawUrl = call.getString("url", "");
+        if (rawUrl == null || !rawUrl.startsWith("https://")) {
+            call.reject("Invalid HTTPS APK URL");
+            return;
+        }
+        final Context ctx = getContext();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.getPackageManager().canRequestPackageInstalls()) {
+            Intent perm = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + ctx.getPackageName()));
+            perm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(perm);
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("needsPermission", true);
+            ret.put("message", "Enable 'Install unknown apps' for ClearTube TV, then tap Update again.");
+            call.resolve(ret);
+            return;
+        }
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String currentUrl = rawUrl;
+                int redirects = 0;
+                while (redirects < 8) {
+                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.connect();
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                        currentUrl = loc;
+                        redirects++;
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) {
+                        throw new Exception("HTTP " + code);
+                    }
+                    break;
+                }
+
+                long total = conn.getContentLengthLong();
+                File outFile = new File(ctx.getCacheDir(), "cleartube-tv-update.apk");
+                if (outFile.exists()) outFile.delete();
+
+                InputStream in = conn.getInputStream();
+                FileOutputStream out = new FileOutputStream(outFile);
+                byte[] buf = new byte[16384];
+                long readTotal = 0;
+                int lastPct = -1;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    readTotal += n;
+                    if (total > 0) {
+                        int pct = (int) Math.min(100, (readTotal * 100L) / total);
+                        if (pct != lastPct && (pct % 2 == 0 || pct == 100)) {
+                            lastPct = pct;
+                            JSObject ev = new JSObject();
+                            ev.put("percent", pct);
+                            notifyListeners("updateProgress", ev);
+                        }
+                    }
+                }
+                out.flush();
+                out.close();
+                in.close();
+
+                if (outFile.length() < 500000) {
+                    throw new Exception("Downloaded APK is incomplete (" + outFile.length() + " bytes)");
+                }
+
+                Uri apkUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
+                Intent install = new Intent(Intent.ACTION_VIEW);
+                install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(install);
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Update failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+}

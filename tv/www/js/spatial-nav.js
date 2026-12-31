@@ -6,11 +6,8 @@
 let currentEl = null;
 
 function isVisible(el) {
-  if (!el || el.disabled) return false;
-  const style = window.getComputedStyle(el);
-  if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
-  const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  if (!el || el.disabled || el.offsetParent === null) return false;
+  return el.offsetWidth > 0 && el.offsetHeight > 0;
 }
 
 function getScopeRoot() {
@@ -30,7 +27,7 @@ export function setFocus(el, scroll = true) {
   el.classList.add('tv-focused');
   try { el.focus({ preventScroll: true }); } catch {}
   if (scroll) {
-    try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }); } catch {}
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' }); } catch {}
   }
   return true;
 }

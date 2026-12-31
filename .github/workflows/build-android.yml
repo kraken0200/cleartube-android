@@ -148,13 +148,28 @@ jobs:
         with:
           name: ClearTube-Firestick-APK
 
+      - name: Generate version.json for In-App Auto-Updater
+        run: |
+          cat <<EOF > version.json
+          {
+            "androidVersion": "1.4.0",
+            "androidVersionCode": 4,
+            "tvVersion": "1.2.0",
+            "tvVersionCode": 3,
+            "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
+            "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
+            "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk"
+          }
+          EOF
+          cat version.json
+
       - name: Publish Release with Separate Named APK Links
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'android-latest' }}
           name: ClearTube APKs (Android, Google TV & Firestick)
           body: |
-            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat).
+            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat + **in-app auto-updater**!).
 
             ### Direct Download Links
             - **ClearTube Android APK (Phone / Tablet):**
@@ -167,5 +182,6 @@ jobs:
             ClearTube-Android.apk
             ClearTube-GoogleTV.apk
             ClearTube-Firestick.apk
+            version.json
           draft: false
           prerelease: false

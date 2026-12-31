@@ -80,7 +80,7 @@ function walkVideos(node, out = [], seen = new Set()) {
         channel: extractRuns(v.ownerText || v.longBylineText),
         channelId: v.ownerText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '',
         avatar: v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url || '',
-        thumbnail: v.thumbnail?.thumbnails?.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        thumbnail: `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`,
         duration: isLive ? 'LIVE' : dur,
         isLive,
         views: extractRuns(v.shortViewCountText || v.viewCountText),

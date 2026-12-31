@@ -67,15 +67,16 @@ html, body {
   overflow: hidden; user-select: none; font-size: 16px;
 }
 
-/* Signature Desktop-Matched Unmistakable D-Pad Focus Ring */
+/* Fast 60fps Hardware-Accelerated D-Pad Focus Ring (No GPU Blur Repaints!) */
 .tv-focusable {
   outline: none; cursor: pointer;
-  transition: transform 140ms var(--ct-ease), box-shadow 140ms var(--ct-ease), border-color 140ms var(--ct-ease), background 140ms var(--ct-ease);
+  transition: transform 95ms ease-out, border-color 95ms ease-out, background 95ms ease-out;
 }
 .tv-focusable:focus,
 .tv-focusable.tv-focused {
-  transform: scale(1.035);
-  box-shadow: 0 0 0 2.5px var(--ct-focus), 0 0 24px var(--ct-accent-glow), 0 14px 36px rgba(0, 0, 0, 0.6);
+  transform: translate3d(0, 0, 0) scale(1.03);
+  outline: 3px solid var(--ct-focus);
+  outline-offset: 0px;
   border-color: var(--ct-focus) !important;
   z-index: 25; position: relative;
 }
@@ -92,8 +93,7 @@ html, body {
   display: grid; grid-template-columns: auto minmax(260px, 540px) auto;
   align-items: center; justify-content: space-between;
   gap: 16px; padding: 0 22px;
-  background: var(--ct-surface-glass);
-  backdrop-filter: blur(var(--ct-blur));
+  background: var(--ct-bg-elev);
   border-bottom: 1px solid var(--ct-border);
   z-index: 40;
 }
@@ -152,7 +152,7 @@ html, body {
 .sidebar {
   width: 218px; min-width: 218px; height: 100%;
   display: flex; flex-direction: column; padding: 14px 10px;
-  background: var(--ct-surface-glass); backdrop-filter: blur(var(--ct-blur));
+  background: var(--ct-bg-elev);
   border-right: 1px solid var(--ct-border); z-index: 30;
 }
 .sidebar-group { display: flex; flex-direction: column; gap: 4px; }
@@ -195,10 +195,9 @@ html, body {
 /* Main Stage with Signature Ambient Glow */
 .stage { flex: 1; position: relative; min-width: 0; height: 100%; overflow: hidden; }
 .ambient-glow {
-  position: absolute; inset: -10% -10% auto auto; width: 65%; height: 55%;
+  position: absolute; inset: 0 0 auto auto; width: 62%; height: 48%;
   pointer-events: none; z-index: 0;
-  background: radial-gradient(circle at 75% 20%, color-mix(in srgb, var(--ct-accent) 18%, transparent), transparent 62%);
-  filter: blur(42px);
+  background: radial-gradient(circle at 80% 15%, color-mix(in srgb, var(--ct-accent) 16%, transparent), transparent 64%);
 }
 .stage-scroll {
   position: relative; z-index: 1; height: 100%;
@@ -262,6 +261,7 @@ html, body {
   border: 1px solid transparent; background: transparent;
   color: var(--ct-text); text-align: left;
   content-visibility: auto; contain-intrinsic-size: 280px;
+  contain: layout style;
 }
 .video-card:focus, .video-card.tv-focused {
   background: var(--ct-surface);
@@ -405,7 +405,7 @@ html, body {
 .page-nav-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px;
   border-radius: 99px; border: 1px solid rgba(255,255,255,0.18);
-  background: rgba(17, 19, 24, 0.82); backdrop-filter: blur(12px);
+  background: rgba(17, 19, 24, 0.92);
   color: #fff; font-size: 0.84rem; font-weight: 600;
 }
 .page-nav-btn svg { width: 15px; height: 15px; }
@@ -446,7 +446,7 @@ html, body {
 .p-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 13px;
   border-radius: 10px; border: 1px solid rgba(255,255,255,0.16);
-  background: rgba(22, 25, 32, 0.82); backdrop-filter: blur(12px);
+  background: rgba(22, 25, 32, 0.92);
   color: #fff; font-size: 0.84rem; font-weight: 700;
 }
 .p-btn svg { width: 17px; height: 17px; }
@@ -488,7 +488,7 @@ html, body {
   position: fixed; right: 24px; bottom: 20px;
   display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px;
   border-radius: 99px; border: 1px solid var(--ct-border-strong);
-  background: var(--ct-surface-glass); backdrop-filter: blur(16px);
+  background: var(--ct-surface-2);
   color: var(--ct-text); z-index: 45; max-width: 280px;
 }
 .tv-music-pill img { width: 38px; height: 38px; border-radius: 99px; object-fit: cover; }
