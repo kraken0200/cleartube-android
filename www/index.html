@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" data-theme="obsidian">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0d12">
+  <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src * ws: wss: data: blob:; media-src * data: blob:; img-src * data: blob:;">
+  <title>ClearTube</title>
+  <link rel="stylesheet" href="./styles/mobile.css">
+</head>
+<body>
+  <div class="m-shell" id="m-shell">
+    <!-- Top Bar -->
+    <header class="m-topbar">
+      <button type="button" class="m-icon-btn" id="btn-top-back" aria-label="Back" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <button type="button" class="m-brand" id="btn-top-home" aria-label="ClearTube Home">
+        <img src="./icon.svg" alt="" width="24" height="24">
+        <span>ClearTube</span>
+      </button>
+      <form class="m-search-form" id="m-search-form" autocomplete="off">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
+        <input type="search" id="m-search-input" placeholder="Search YouTube, Music, Twitch..." aria-label="Search">
+      </form>
+      <button type="button" class="m-shield-dot-btn" id="btn-top-theme" title="Themes & Settings" aria-label="Settings">
+        <span class="m-dot"></span>
+      </button>
+    </header>
+
+    <!-- Search Suggestions Dropdown -->
+    <div class="m-suggest-drop" id="m-suggest-drop"></div>
+
+    <!-- Scrollable Main Area -->
+    <main class="m-stage" id="m-stage">
+      <section class="m-pane active" id="pane-home"></section>
+      <section class="m-pane" id="pane-shorts"></section>
+      <section class="m-pane" id="pane-music"></section>
+      <section class="m-pane" id="pane-twitch"></section>
+      <section class="m-pane" id="pane-library"></section>
+      <section class="m-pane" id="pane-watch"></section>
+    </main>
+
+    <!-- Persistent Mini Music Bar -->
+    <div class="m-mini-music" id="m-mini-music" style="display:none">
+      <img src="" alt="" id="mm-art" class="mm-art">
+      <div class="mm-meta" id="mm-open">
+        <div class="mm-title" id="mm-title">—</div>
+        <div class="mm-artist" id="mm-artist">—</div>
+      </div>
+      <button type="button" class="m-icon-btn" id="mm-play" aria-label="Play/Pause"></button>
+      <button type="button" class="m-icon-btn" id="mm-next" aria-label="Next"></button>
+      <button type="button" class="m-icon-btn" id="mm-close" aria-label="Close"></button>
+      <audio id="m-audio-el" preload="auto"></audio>
+    </div>
+
+    <!-- Bottom Navigation -->
+    <nav class="m-bottom-nav" aria-label="Main navigation">
+      <button type="button" class="m-nav-btn active" data-tab="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>
+        <span>Home</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-tab="shorts">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c.5 3.5-2 5.2-2 8.2a3.5 3.5 0 0 0 7 0c0-1.2-.4-2.3-1-3.2 2.4 1.5 4 4.1 4 7a8 8 0 1 1-16 0c0-4.2 3.1-7.4 8-12z"/></svg>
+        <span>Shorts</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-tab="music">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <span>Music</span>
+      </button>
+      <button type="button" class="m-nav-btn m-nav-twitch" data-tab="twitch">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16v11l-4 4h-4l-3 3H7v-3H4V3z"/><line x1="11" y1="8" x2="11" y2="12"/><line x1="15" y1="8" x2="15" y2="12"/></svg>
+        <span>Twitch</span>
+      </button>
+      <button type="button" class="m-nav-btn" data-tab="library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+        <span>Library</span>
+      </button>
+    </nav>
+
+    <div class="m-toast" id="m-toast"></div>
+  </div>
+
+  <script src="./vendor/hls.min.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

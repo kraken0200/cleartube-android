@@ -1,0 +1,1089 @@
+import {
+  ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
+  getRecommendedQueries, ytmSearch, twitchBrowse, twitchSearch, twitchGetStream,
+  twitchCheckFollowedLive, stripTwitchAdLines, fmtTime
+} from './api.js';
+
+const STORE_KEY = 'ct_mobile_store_v1';
+const THEMES = ['obsidian', 'midnight', 'violet', 'emerald', 'sunset', 'frost'];
+const YT_CATS = ['All', 'Live', 'Gaming', 'Music', 'Tech', 'Podcasts'];
+const MUSIC_EDITIONS = ['+ slowed reverb', '+ ultimate', '+ sped up', '+ instrumental', '+ remix'];
+
+const defaultStore = {
+  theme: 'obsidian',
+  ecoMode: false,
+  sponsorBlock: true,
+  history: [],
+  searchHistory: [],
+  watchLater: [],
+  likedSongs: [],
+  musicHistory: [],
+  twitchFollows: []
+};
+
+function loadStore() {
+  try { return { ...defaultStore, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') }; }
+  catch { return { ...defaultStore }; }
+}
+let store = loadStore();
+const saveStore = () => localStorage.setItem(STORE_KEY, JSON.stringify(store));
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const avHtml = (src, name, isTw = false) => {
+  const ch = esc((name || 'C').trim().charAt(0).toUpperCase());
+  return `<span class="m-av ${isTw ? 'tw' : ''}">${ch}${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+};
+const editionBadge = (title) => {
+  const s = String(title || '').toLowerCase();
+  if (/slowed|reverb/.test(s)) return '<span class="m-ed-badge">SLOWED</span>';
+  if (/ultimate|extended/.test(s)) return '<span class="m-ed-badge">ULTIMATE</span>';
+  if (/sped up|nightcore/.test(s)) return '<span class="m-ed-badge">SPED UP</span>';
+  if (/remix/.test(s)) return '<span class="m-ed-badge">REMIX</span>';
+  if (/instrumental/.test(s)) return '<span class="m-ed-badge">INST</span>';
+  return '';
+};
+
+const state = {
+  tab: 'home',
+  stack: [],
+  homeCat: 'All',
+  homeQuery: '',
+  homeVideos: [],
+  homeRecs: { personalized: false, basis: [] },
+  homeLoading: false,
+  shortsVideos: [],
+  musicQuery: '',
+  musicTab: 'search', // search | liked | history | now
+  musicTracks: [],
+  musicQueue: [],
+  musicIdx: -1,
+  musicCur: null,
+  musicShuffle: false,
+  musicRepeat: false,
+  twGame: '',
+  twQuery: '',
+  twTab: 'browse', // browse | following
+  twStreams: [],
+  twCats: [],
+  twFollowStatuses: {},
+  twLoaded: false,
+  twNextCatIdx: 0,
+  twHasMore: true,
+  twLoadingMore: false,
+  twSingleSortDone: false,
+  watchItem: null,
+  watchSource: 'yt', // yt | twitch
+  watchQualityIdx: 0,
+  adsStripped: 0
+};
+
+let hls = null;
+let chatWs = null;
+let toastTimer = null;
+let sugTimer = null;
+let ctrlHideTimer = null;
+let musicSkipStreak = 0;
+let sbSegs = [];
+let sbSkipped = new Set();
+
+function toast(msg) {
+  const el = document.getElementById('m-toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = store.theme || 'obsidian';
+  document.documentElement.dataset.eco = String(Boolean(store.ecoMode));
+}
+
+function destroyMedia() {
+  if (hls) { try { hls.destroy(); } catch {} hls = null; }
+  if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
+}
+
+function updateBackBtn() {
+  const b = document.getElementById('btn-top-back');
+  if (b) b.disabled = state.stack.length === 0;
+}
+
+function switchTab(tab, push = true) {
+  if (push && state.tab !== tab) {
+    state.stack.push(state.tab);
+    if (state.stack.length > 25) state.stack.shift();
+  }
+  state.tab = tab;
+  document.querySelectorAll('.m-pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${tab}`));
+  document.querySelectorAll('.m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('m-stage').scrollTop = 0;
+  updateBackBtn();
+
+  if (tab === 'shorts' && !state.shortsVideos.length) loadShorts();
+  if (tab === 'music' && !state.musicTracks.length) loadMusic('popular music hits');
+  if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
+  if (tab === 'library') renderLibrary();
+}
+
+function goBack() {
+  if (state.tab === 'watch') destroyMedia();
+  if (state.stack.length) {
+    switchTab(state.stack.pop(), false);
+  } else {
+    goHome();
+  }
+}
+
+function goHome() {
+  if (state.tab === 'watch') destroyMedia();
+  document.getElementById('m-suggest-drop')?.classList.remove('open');
+  state.homeQuery = '';
+  state.homeCat = 'All';
+  document.getElementById('m-search-input').value = '';
+  state.stack = [];
+  switchTab('home', false);
+  loadHome('All');
+}
+
+function hideBrokenImgs(root) {
+  root.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true }));
+}
+
+// ---------------- HOME ----------------
+function renderHome() {
+  const pane = document.getElementById('pane-home');
+  const rec = state.homeRecs;
+  const chips = [
+    ...YT_CATS.map((c) => `<button type="button" class="m-chip ${!state.homeQuery && state.homeCat === c ? 'active' : ''}" data-cat="${c}">${c === 'All' && rec.personalized ? 'For You' : c}</button>`),
+    ...(rec.basis || []).map((b) => `<button type="button" class="m-chip dashed" data-q="${esc(b)}">${esc(b)}</button>`)
+  ].join('');
+
+  pane.innerHTML = `
+    ${state.homeQuery ? `<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="m-pill-btn" id="home-back">← Back</button><button type="button" class="m-pill-btn" id="home-reset">Home</button></div>` : ''}
+    <div class="m-hero">
+      <div class="m-hero-eyebrow">ClearTube Android · Ad-Free</div>
+      <h1>${state.homeQuery ? `Results: "${esc(state.homeQuery)}"` : rec.personalized ? 'Recommended For You' : 'Welcome to ClearTube'}</h1>
+      <p>${rec.personalized ? `Tailored locally from ${esc(rec.basis.join(', '))} — zero tracking, zero ads.` : 'Ad-free YouTube, Music & Twitch in one customizable Android app.'}</p>
+    </div>
+    <div class="m-chips">${chips}</div>
+    ${state.homeLoading ? `<div class="m-loading"><div class="m-spinner"></div>Loading videos...</div>` : `
+      <div class="m-grid">${state.homeVideos.map((v) => `
+        <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}">
+          <div class="m-thumb">
+            <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+            ${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}
+          </div>
+          <div class="m-card-info">
+            ${avHtml(v.avatar, v.channel)}
+            <div style="min-width:0">
+              <h3 class="m-card-title">${esc(v.title)}</h3>
+              <div class="m-card-meta">${esc(v.channel)}${v.views ? ` · ${esc(v.views)}` : ''}${v.age ? ` · ${esc(v.age)}` : ''}</div>
+            </div>
+          </div>
+        </article>`).join('')}</div>`}
+  `;
+  hideBrokenImgs(pane);
+  pane.querySelector('#home-back')?.addEventListener('click', goBack);
+  pane.querySelector('#home-reset')?.addEventListener('click', goHome);
+  pane.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => loadHome(b.dataset.cat)));
+  pane.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => searchHome(b.dataset.q)));
+  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
+}
+
+async function loadHome(cat = 'All') {
+  state.homeCat = cat;
+  state.homeQuery = '';
+  state.homeLoading = true;
+  state.homeRecs = getRecommendedQueries(store);
+  renderHome();
+  try {
+    const q = cat === 'All' ? state.homeRecs.queries[0] : cat === 'Live' ? 'live stream now' : `${cat} videos`;
+    state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+  } catch (e) {
+    toast(`Couldn't load feed: ${e.message}`);
+  } finally {
+    state.homeLoading = false;
+    renderHome();
+  }
+}
+
+async function searchHome(query) {
+  const q = String(query || '').trim();
+  if (!q) return goHome();
+  if (/twitch\.tv\//i.test(q)) return openTwitchStream(q);
+  store.searchHistory = [q, ...(store.searchHistory || []).filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12);
+  saveStore();
+  state.homeQuery = q;
+  state.homeLoading = true;
+  switchTab('home');
+  renderHome();
+  try { state.homeVideos = await ytSearch(q, { limit: 24 }); }
+  catch (e) { toast(`Search error: ${e.message}`); }
+  finally { state.homeLoading = false; renderHome(); }
+}
+
+// ---------------- SHORTS ----------------
+async function loadShorts() {
+  const pane = document.getElementById('pane-shorts');
+  pane.innerHTML = `<div class="m-loading"><div class="m-spinner"></div>Loading Shorts...</div>`;
+  try {
+    const rec = getRecommendedQueries(store);
+    const q = rec.personalized ? `${rec.basis[0]} shorts` : 'youtube shorts trending';
+    state.shortsVideos = await ytSearch(q, { type: 'short', limit: 24 });
+    pane.innerHTML = `<div class="m-shorts-grid">${state.shortsVideos.map((v) => `
+      <div class="m-short-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel || 'Shorts')}">
+        <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+        <div class="m-short-grad">${esc(v.title)}</div>
+      </div>`).join('')}</div>`;
+    pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
+  } catch (e) { pane.innerHTML = `<div class="m-loading">Couldn't load Shorts: ${esc(e.message)}</div>`; }
+}
+
+// ---------------- MUSIC ----------------
+function renderMusic() {
+  const pane = document.getElementById('pane-music');
+  const likedIds = new Set((store.likedSongs || []).map((s) => s.videoId));
+  const mTab = state.musicTab || 'search';
+  const audio = document.getElementById('m-audio-el');
+
+  let bodyHtml = '';
+  if (mTab === 'now' && state.musicCur) {
+    const cur = state.musicCur;
+    const isLiked = likedIds.has(cur.videoId);
+    const dur = audio?.duration || 1;
+    const pct = audio?.duration ? Math.max(0, Math.min(100, (audio.currentTime / dur) * 100)) : 0;
+    bodyHtml = `
+      <div class="m-now-card">
+        <img src="${esc(cur.thumbnail)}" alt="" class="m-now-art">
+        <div class="m-now-title">${esc(cur.title)}</div>
+        <div class="m-now-artist">${esc(cur.artist)}</div>
+        <div class="m-scrub" id="m-now-scrub" style="margin:12px 0 4px">
+          <div class="m-scrub-track">
+            <div class="m-scrub-fill" id="m-now-fill" style="width:${pct}%"></div>
+            <div class="m-scrub-knob" id="m-now-knob" style="left:${pct}%"></div>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:var(--ct-text-dim);margin-bottom:12px">
+          <span id="m-now-cur">${fmtTime(audio?.currentTime || 0)}</span>
+          <span id="m-now-dur">${fmtTime(audio?.duration || 0)}</span>
+        </div>
+        <div class="m-now-ctrls">
+          <button type="button" class="m-icon-btn ${state.musicShuffle ? 'active' : ''}" id="mn-shuf" title="Shuffle">🔀</button>
+          <button type="button" class="m-icon-btn" id="mn-prev" title="Previous">⏮</button>
+          <button type="button" class="m-now-play" id="mn-play">${audio?.paused ? '▶' : '⏸'}</button>
+          <button type="button" class="m-icon-btn" id="mn-next" title="Next">⏭</button>
+          <button type="button" class="m-icon-btn ${state.musicRepeat ? 'active' : ''}" id="mn-rep" title="Repeat">🔁</button>
+        </div>
+        <button type="button" class="m-pill-btn ${isLiked ? 'primary' : ''}" id="mn-like" style="margin-top:12px">${isLiked ? '♥ Liked' : '♡ Like Song'}</button>
+      </div>
+      <div class="m-sec-head"><span>Queue (${state.musicQueue.length})</span></div>
+      <div>${state.musicQueue.slice(0, 25).map((t, i) => `
+        <div class="m-track-row ${i === state.musicIdx ? 'active-row' : ''}" data-mq-idx="${i}">
+          <img src="${esc(t.thumbnail)}" alt="" class="m-track-art" loading="lazy" decoding="async">
+          <div style="flex:1;min-width:0"><div class="m-track-title">${esc(t.title)}</div><div class="m-track-sub">${esc(t.artist)}</div></div>
+        </div>`).join('')}</div>
+    `;
+  } else {
+    const list = mTab === 'liked' ? (store.likedSongs || []) : mTab === 'history' ? (store.musicHistory || []) : state.musicTracks;
+    bodyHtml = `
+      ${mTab === 'search' ? `
+        <form class="m-search-form" id="music-form" style="margin-bottom:10px;height:38px">
+          <input type="search" id="music-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
+          <button type="submit" class="m-pill-btn primary" style="height:28px">Search</button>
+        </form>
+        <div class="m-chips">${MUSIC_EDITIONS.map((ed) => `<button type="button" class="m-chip dashed" data-ed="${esc(ed)}">${esc(ed)}</button>`).join('')}</div>
+      ` : ''}
+      ${list.length ? `<div>${list.map((t, i) => `
+        <div class="m-track-row ${state.musicCur?.videoId === t.videoId ? 'active-row' : ''}" data-m-idx="${i}">
+          <img src="${esc(t.thumbnail)}" alt="" class="m-track-art" loading="lazy" decoding="async">
+          <div style="flex:1;min-width:0">
+            <div class="m-track-title">${esc(t.title)}${editionBadge(t.title)}</div>
+            <div class="m-track-sub">${esc(t.artist)}</div>
+          </div>
+          <button type="button" class="m-icon-btn" data-m-like="${i}" aria-label="Like">${likedIds.has(t.videoId) ? '♥' : '♡'}</button>
+        </div>`).join('')}</div>` : `<div class="m-loading">No tracks here yet.</div>`}
+    `;
+  }
+
+  pane.innerHTML = `
+    <div class="m-hero">
+      <div class="m-hero-eyebrow">ClearTube Music · All Versions · Ad-Free</div>
+      <h1>YouTube Music</h1>
+      <p>Search any song, ultimate edition, slowed + reverb, sped up, or remix — zero audio ads.</p>
+    </div>
+    <div class="m-chips" style="padding-bottom:8px">
+      <button type="button" class="m-chip ${mTab === 'search' ? 'active' : ''}" data-mtab="search">Search</button>
+      ${state.musicCur ? `<button type="button" class="m-chip ${mTab === 'now' ? 'active' : ''}" data-mtab="now">Now Playing</button>` : ''}
+      <button type="button" class="m-chip ${mTab === 'liked' ? 'active' : ''}" data-mtab="liked">Liked (${(store.likedSongs || []).length})</button>
+      <button type="button" class="m-chip ${mTab === 'history' ? 'active' : ''}" data-mtab="history">History (${(store.musicHistory || []).length})</button>
+    </div>
+    ${bodyHtml}
+  `;
+  hideBrokenImgs(pane);
+  pane.querySelectorAll('[data-mtab]').forEach((b) => b.addEventListener('click', () => { state.musicTab = b.dataset.mtab; renderMusic(); }));
+  pane.querySelector('#music-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    loadMusic(pane.querySelector('#music-input').value.trim());
+  });
+  pane.querySelectorAll('[data-ed]').forEach((b) => b.addEventListener('click', () => {
+    const base = (pane.querySelector('#music-input')?.value || state.musicQuery || 'Playboi Carti').trim();
+    loadMusic(`${base} ${b.dataset.ed.replace(/^\+\s*/, '')}`);
+  }));
+  const list = mTab === 'liked' ? (store.likedSongs || []) : mTab === 'history' ? (store.musicHistory || []) : state.musicTracks;
+  pane.querySelectorAll('[data-m-idx]').forEach((row) => row.addEventListener('click', (e) => {
+    if (e.target.closest('[data-m-like]')) return;
+    playMusicTrack(list, Number(row.dataset.mIdx));
+  }));
+  pane.querySelectorAll('[data-mq-idx]').forEach((row) => row.addEventListener('click', () => playMusicTrack(state.musicQueue, Number(row.dataset.mqIdx))));
+  pane.querySelectorAll('[data-m-like]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const tr = list[Number(b.dataset.mLike)];
+    const exists = store.likedSongs.some((s) => s.videoId === tr.videoId);
+    store.likedSongs = exists ? store.likedSongs.filter((s) => s.videoId !== tr.videoId) : [tr, ...store.likedSongs];
+    saveStore();
+    toast(exists ? 'Removed from Liked' : 'Liked song!');
+    renderMusic();
+  }));
+  // Now Playing bindings
+  pane.querySelector('#mn-play')?.addEventListener('click', () => document.getElementById('mm-play').click());
+  pane.querySelector('#mn-next')?.addEventListener('click', () => document.getElementById('mm-next').click());
+  pane.querySelector('#mn-prev')?.addEventListener('click', () => {
+    if (!state.musicQueue.length) return;
+    playMusicTrack(state.musicQueue, (state.musicIdx - 1 + state.musicQueue.length) % state.musicQueue.length);
+  });
+  pane.querySelector('#mn-shuf')?.addEventListener('click', () => { state.musicShuffle = !state.musicShuffle; toast(state.musicShuffle ? 'Shuffle ON' : 'Shuffle OFF'); renderMusic(); });
+  pane.querySelector('#mn-rep')?.addEventListener('click', () => { state.musicRepeat = !state.musicRepeat; toast(state.musicRepeat ? 'Repeat ON' : 'Repeat OFF'); renderMusic(); });
+  pane.querySelector('#mn-like')?.addEventListener('click', () => {
+    const tr = state.musicCur; if (!tr) return;
+    const exists = store.likedSongs.some((s) => s.videoId === tr.videoId);
+    store.likedSongs = exists ? store.likedSongs.filter((s) => s.videoId !== tr.videoId) : [tr, ...store.likedSongs];
+    saveStore();
+    toast(exists ? 'Removed from Liked' : 'Liked song!');
+    renderMusic();
+  });
+  pane.querySelector('#m-now-scrub')?.addEventListener('pointerdown', (ev) => {
+    if (!audio?.duration) return;
+    const rect = ev.currentTarget.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) * audio.duration;
+  });
+}
+
+async function loadMusic(q) {
+  state.musicQuery = q || 'popular music hits';
+  state.musicTab = 'search';
+  const pane = document.getElementById('pane-music');
+  pane.innerHTML = `<div class="m-loading"><div class="m-spinner"></div>Searching all versions...</div>`;
+  try {
+    state.musicTracks = await ytmSearch(state.musicQuery);
+    renderMusic();
+  } catch (e) { pane.innerHTML = `<div class="m-loading">Music error: ${esc(e.message)}</div>`; }
+}
+
+async function playMusicTrack(queue, idx) {
+  const tr = queue[idx];
+  if (!tr) return;
+  state.musicQueue = queue;
+  state.musicIdx = idx;
+  state.musicCur = tr;
+  store.musicHistory = [tr, ...(store.musicHistory || []).filter((h) => h.videoId !== tr.videoId)].slice(0, 60);
+  saveStore();
+  const bar = document.getElementById('m-mini-music');
+  bar.style.display = 'flex';
+  document.getElementById('mm-art').src = tr.thumbnail;
+  document.getElementById('mm-title').textContent = tr.title;
+  document.getElementById('mm-artist').textContent = 'Loading stream...';
+  const audio = document.getElementById('m-audio-el');
+  try {
+    const url = await ytGetAudioUrl(tr.videoId);
+    if (!url) throw new Error('Audio stream unavailable');
+    audio.src = url;
+    await audio.play();
+    musicSkipStreak = 0;
+    document.getElementById('mm-artist').textContent = tr.artist;
+    document.getElementById('mm-play').textContent = '⏸';
+    if (state.tab === 'music') renderMusic();
+  } catch (e) {
+    document.getElementById('mm-artist').textContent = 'Unavailable — skipping';
+    toast(`Skipped unavailable track`);
+    if (musicSkipStreak < 3 && idx + 1 < queue.length) {
+      musicSkipStreak++;
+      setTimeout(() => playMusicTrack(queue, idx + 1), 600);
+    } else musicSkipStreak = 0;
+  }
+}
+
+// ---------------- TWITCH ----------------
+let twObs = null;
+function attachTwInfinite() {
+  if (twObs) { twObs.disconnect(); twObs = null; }
+  const sent = document.getElementById('m-tw-sentinel');
+  if (!sent || !state.twHasMore || state.twTab !== 'browse' || state.twQuery) return;
+  twObs = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && state.tab === 'twitch' && state.twTab === 'browse') loadMoreTwitch();
+  }, { root: document.getElementById('m-stage'), rootMargin: '420px' });
+  twObs.observe(sent);
+}
+
+function twCardHtml(s) {
+  const followed = store.twitchFollows.some((f) => f.login === s.login);
+  return `
+    <article class="m-card" data-tw-play="${esc(s.login)}">
+      <div class="m-thumb">
+        <img src="${esc(s.thumbnail)}" alt="" loading="lazy" decoding="async">
+        <span class="m-badge live">LIVE</span>
+      </div>
+      <div class="m-card-info">
+        ${avHtml(s.avatar, s.displayName, true)}
+        <div style="min-width:0;flex:1">
+          <h3 class="m-card-title">${esc(s.title)}</h3>
+          <div class="m-card-meta">${esc(s.displayName)} · ${esc(s.viewersText)}</div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap">
+            ${s.game ? `<span class="m-game-tag" style="margin-top:0">${esc(s.game)}</span>` : ''}
+            <button type="button" class="m-mini-follow ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
+          </div>
+        </div>
+      </div>
+    </article>`;
+}
+
+function bindTwCards(root) {
+  hideBrokenImgs(root);
+  root.querySelectorAll('[data-tw-play]').forEach((el) => el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-tw-f]')) return;
+    openTwitchStream(el.dataset.twPlay);
+  }));
+  root.querySelectorAll('[data-tw-f]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const login = b.dataset.twF;
+    const idx = store.twitchFollows.findIndex((f) => f.login === login);
+    if (idx >= 0) store.twitchFollows.splice(idx, 1);
+    else store.twitchFollows.unshift({ login, displayName: b.dataset.twFn || login, avatar: b.dataset.twFa || '' });
+    saveStore();
+    toast(idx >= 0 ? `Unfollowed ${login}` : `Following ${b.dataset.twFn || login}!`);
+    const now = idx < 0;
+    document.querySelectorAll(`[data-tw-f="${CSS.escape(login)}"]`).forEach((btn) => {
+      btn.classList.toggle('followed', now);
+      btn.textContent = now ? 'Following ✓' : '+ Follow';
+    });
+    const fChip = document.getElementById('m-tw-tab-follow');
+    if (fChip) fChip.textContent = `Following (${store.twitchFollows.length})`;
+  }));
+}
+
+function renderTwitch() {
+  const pane = document.getElementById('pane-twitch');
+  const isFollowing = state.twTab === 'following';
+  pane.innerHTML = `
+    <div class="m-hero twitch">
+      <div class="m-hero-eyebrow">ClearTube Twitch · Built-In Ad Blocker</div>
+      <h1>Twitch Live</h1>
+      <p>Ad-free live streams with custom frosted overlay, Live DVR rewind &amp; real-time anonymous chat.</p>
+    </div>
+    <div class="m-chips" style="padding-bottom:8px">
+      <button type="button" class="m-chip ${!isFollowing ? 'active' : ''}" id="m-tw-tab-browse">Browse Live</button>
+      <button type="button" class="m-chip ${isFollowing ? 'active' : ''}" id="m-tw-tab-follow">Following (${store.twitchFollows.length})</button>
+    </div>
+    ${isFollowing ? `
+      <form class="m-search-form" id="tw-add-follow-form" style="margin-bottom:10px;height:38px">
+        <input type="text" id="tw-add-follow-input" placeholder="Follow Twitch username (e.g. shroud)...">
+        <button type="submit" class="m-pill-btn tw" style="height:28px">+ Follow</button>
+      </form>
+      ${store.twitchFollows.length ? store.twitchFollows.map((f) => {
+        const st = state.twFollowStatuses[f.login.toLowerCase()];
+        const isLive = Boolean(st?.isLive);
+        return `
+        <div class="m-track-row" data-tw-play="${esc(f.login)}">
+          ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
+          <div style="flex:1;min-width:0"><div class="m-track-title">${esc(f.displayName)} ${isLive ? '<span class="m-ed-badge" style="background:rgba(235,4,0,0.2);color:#ff6b6b">● LIVE</span>' : ''}</div><div class="m-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText}`) : `@${esc(f.login)} · Offline`}</div></div>
+          <button type="button" class="m-pill-btn" data-tw-unfollow="${esc(f.login)}">×</button>
+        </div>`;
+      }).join('') : `<div class="m-card-meta">Tap + Follow on any Twitch stream or enter a username above.</div>`}
+    ` : `
+      <form class="m-search-form" id="tw-form" style="margin-bottom:10px;height:38px">
+        <input type="search" id="tw-input" placeholder="Search streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
+        <button type="submit" class="m-pill-btn tw" style="height:28px">Find</button>
+      </form>
+      ${state.twCats.length ? `<div class="m-cat-strip">${state.twCats.map((c) => `
+        <button type="button" class="m-cat-card ${state.twGame === c.name ? 'active' : ''}" data-tw-g="${esc(c.name)}">
+          <img src="${esc(c.boxArt)}" alt="" loading="lazy" decoding="async">
+          <div class="m-cat-name">${esc(c.displayName)}</div>
+        </button>`).join('')}</div>` : ''}
+      <div class="m-grid" id="m-tw-grid">${state.twStreams.map(twCardHtml).join('')}</div>
+      <div id="m-tw-more-bar" style="text-align:center;padding:16px 0">
+        ${state.twHasMore && !state.twQuery ? `<button type="button" class="m-pill-btn" id="m-tw-more-btn">Load More Streams</button><div id="m-tw-sentinel" style="height:1px"></div>` : `<span class="m-card-meta">${state.twStreams.length} live streams loaded</span>`}
+      </div>
+    `}
+  `;
+  pane.querySelector('#m-tw-tab-browse')?.addEventListener('click', () => { state.twTab = 'browse'; renderTwitch(); });
+  pane.querySelector('#m-tw-tab-follow')?.addEventListener('click', async () => {
+    state.twTab = 'following';
+    renderTwitch();
+    if (store.twitchFollows.length) {
+      state.twFollowStatuses = await twitchCheckFollowedLive(store.twitchFollows.map((f) => f.login));
+      if (state.tab === 'twitch' && state.twTab === 'following') renderTwitch();
+    }
+  });
+  pane.querySelector('#tw-add-follow-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = pane.querySelector('#tw-add-follow-input').value.trim();
+    const login = raw.replace(/^.*twitch\.tv\//i, '').replace(/^@/, '').split(/[/?#]/)[0].toLowerCase();
+    if (!/^[a-z0-9_]{2,25}$/.test(login)) { toast('Enter a valid username'); return; }
+    if (!store.twitchFollows.some((f) => f.login === login)) {
+      store.twitchFollows.unshift({ login, displayName: login, avatar: '' });
+      saveStore();
+      toast(`Following ${login}!`);
+    }
+    renderTwitch();
+  });
+  pane.querySelectorAll('[data-tw-unfollow]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    store.twitchFollows = store.twitchFollows.filter((f) => f.login !== b.dataset.twUnfollow);
+    saveStore();
+    renderTwitch();
+  }));
+  pane.querySelector('#tw-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = pane.querySelector('#tw-input').value.trim();
+    if (!q) return loadTwitch('');
+    if (/twitch\.tv\//i.test(q)) return openTwitchStream(q);
+    state.twQuery = q;
+    state.twHasMore = false;
+    try { state.twStreams = await twitchSearch(q); renderTwitch(); } catch (err) { toast(err.message); }
+  });
+  pane.querySelectorAll('[data-tw-g]').forEach((b) => b.addEventListener('click', () => loadTwitch(b.dataset.twG === state.twGame ? '' : b.dataset.twG)));
+  pane.querySelector('#m-tw-more-btn')?.addEventListener('click', loadMoreTwitch);
+  bindTwCards(pane);
+  attachTwInfinite();
+}
+
+async function loadTwitch(game = '') {
+  state.twGame = game;
+  state.twQuery = '';
+  state.twTab = 'browse';
+  state.twNextCatIdx = 0;
+  state.twSingleSortDone = false;
+  state.twHasMore = true;
+  const pane = document.getElementById('pane-twitch');
+  pane.innerHTML = `<div class="m-loading"><div class="m-spinner"></div>Loading Twitch live streams...</div>`;
+  try {
+    const res = await twitchBrowse(game, 'VIEWER_COUNT');
+    state.twStreams = res.streams;
+    if (!game && res.categories?.length) state.twCats = res.categories;
+    state.twHasMore = game ? true : state.twCats.length > 0;
+    state.twLoaded = true;
+    renderTwitch();
+  } catch (e) { pane.innerHTML = `<div class="m-loading">Twitch error: ${esc(e.message)}</div>`; }
+}
+
+async function loadMoreTwitch() {
+  if (state.twLoadingMore || !state.twHasMore || state.twQuery) return;
+  state.twLoadingMore = true;
+  const btn = document.getElementById('m-tw-more-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+  try {
+    const seen = new Set(state.twStreams.map((s) => s.login));
+    let fresh = [];
+    if (state.twGame) {
+      if (!state.twSingleSortDone) {
+        state.twSingleSortDone = true;
+        const r = await twitchBrowse(state.twGame, 'RECENT');
+        fresh = (r.streams || []).filter((s) => !seen.has(s.login));
+      }
+      state.twHasMore = false;
+    } else {
+      while (state.twNextCatIdx < state.twCats.length && !fresh.length) {
+        const cat = state.twCats[state.twNextCatIdx++];
+        const r = await twitchBrowse(cat.name, 'VIEWER_COUNT');
+        fresh = (r.streams || []).filter((s) => !seen.has(s.login));
+      }
+      if (state.twNextCatIdx >= state.twCats.length) state.twHasMore = false;
+    }
+    if (fresh.length) {
+      state.twStreams.push(...fresh);
+      const grid = document.getElementById('m-tw-grid');
+      if (grid) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = fresh.map(twCardHtml).join('');
+        while (tmp.firstElementChild) grid.appendChild(tmp.firstElementChild);
+        bindTwCards(grid);
+      }
+    }
+  } finally {
+    state.twLoadingMore = false;
+    const bar = document.getElementById('m-tw-more-bar');
+    if (bar) {
+      bar.innerHTML = state.twHasMore ? `<button type="button" class="m-pill-btn" id="m-tw-more-btn">Load More Streams</button><div id="m-tw-sentinel" style="height:1px"></div>` : `<span class="m-card-meta">${state.twStreams.length} live streams loaded</span>`;
+      bar.querySelector('#m-tw-more-btn')?.addEventListener('click', loadMoreTwitch);
+      attachTwInfinite();
+    }
+  }
+}
+
+// ---------------- WATCH OVERLAY (YouTube & Twitch + Live DVR!) ----------------
+async function openYtVideo(videoId, title = '', channel = '') {
+  destroyMedia();
+  document.getElementById('m-audio-el')?.pause();
+  switchTab('watch');
+  const pane = document.getElementById('pane-watch');
+  pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">← Back</button><button type="button" class="m-pill-btn" id="w-home">Home</button><span class="m-ad-pill">Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Extracting clean ad-free stream...</div>`;
+  pane.querySelector('#w-back').onclick = goBack;
+  pane.querySelector('#w-home').onclick = goHome;
+
+  // Save to local watch history
+  store.history = [{ videoId, title, channel, thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120);
+  saveStore();
+
+  try {
+    const [stream, segs] = await Promise.all([
+      ytGetStream(videoId),
+      store.sponsorBlock ? getSponsorSegments(videoId) : Promise.resolve([])
+    ]);
+    sbSegs = segs || [];
+    sbSkipped = new Set();
+    state.watchItem = { ...stream, title: stream.title || title, channel: stream.channel || channel };
+    state.watchSource = 'yt';
+    const qList = stream.qualities || [];
+    const ecoIdx = store.ecoMode ? qList.findIndex((q) => (q.height || 9999) <= 480) : -1;
+    state.watchQualityIdx = ecoIdx >= 0 ? ecoIdx : (store.ecoMode && qList.length ? qList.length - 1 : 0);
+    renderWatch();
+  } catch (e) {
+    pane.innerHTML += `<div class="m-loading">Error: ${esc(e.message)}</div>`;
+  }
+}
+
+async function openTwitchStream(loginOrUrl) {
+  destroyMedia();
+  document.getElementById('m-audio-el')?.pause();
+  switchTab('watch');
+  const pane = document.getElementById('pane-watch');
+  pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">← Back</button><button type="button" class="m-pill-btn" id="w-home">Home</button><span class="m-ad-pill">Twitch Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Connecting to ad-free Twitch stream...</div>`;
+  pane.querySelector('#w-back').onclick = goBack;
+  pane.querySelector('#w-home').onclick = goHome;
+
+  try {
+    const stream = await twitchGetStream(loginOrUrl);
+    state.watchItem = stream;
+    state.watchSource = 'twitch';
+    const qList = stream.qualities || [];
+    const ecoIdx = store.ecoMode ? qList.findIndex((q) => (q.height || 0) > 0 && q.height <= 480) : -1;
+    state.watchQualityIdx = ecoIdx >= 0 ? ecoIdx : 0;
+    state.adsStripped = 0;
+    renderWatch();
+  } catch (e) {
+    pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">← Back</button><button type="button" class="m-pill-btn" id="w-home">Home</button></div><div class="m-loading">${esc(e.message)}</div>`;
+    pane.querySelector('#w-back').onclick = goBack;
+    pane.querySelector('#w-home').onclick = goHome;
+  }
+}
+
+function connectTwitchChat(login) {
+  if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
+  const list = document.getElementById('w-chat-list');
+  const status = document.getElementById('w-chat-status');
+  try {
+    const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+    chatWs = ws;
+    ws.onopen = () => {
+      ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+      ws.send(`NICK justinfan${Math.floor(10000 + Math.random() * 89999)}`);
+      ws.send(`JOIN #${login.toLowerCase()}`);
+      if (status) status.textContent = 'Live';
+    };
+    ws.onmessage = (ev) => {
+      for (const line of String(ev.data || '').split('\r\n')) {
+        if (line.startsWith('PING')) { ws.send(line.replace('PING', 'PONG')); continue; }
+        if (!line.includes('PRIVMSG')) continue;
+        let tags = {}, rest = line;
+        if (rest.startsWith('@')) {
+          const sp = rest.indexOf(' ');
+          for (const p of rest.slice(1, sp).split(';')) {
+            const eq = p.indexOf('=');
+            if (eq >= 0) tags[p.slice(0, eq)] = p.slice(eq + 1);
+          }
+          rest = rest.slice(sp + 1);
+        }
+        const m = rest.match(/:([^!]+)![^\s]+ PRIVMSG #[^\s]+ :(.*)/);
+        if (!m || !list) continue;
+        const b = tags.badges || '';
+        const bHtml = b.includes('broadcaster/') ? '<span class="m-chat-badge broadcaster">HOST</span>'
+          : b.includes('moderator/') ? '<span class="m-chat-badge mod">MOD</span>'
+          : b.includes('subscriber/') ? '<span class="m-chat-badge sub">SUB</span>' : '';
+        const row = document.createElement('div');
+        row.innerHTML = `${bHtml}<strong style="color:${esc(tags.color || '#a970ff')}">${esc(tags['display-name'] || m[1])}:</strong> ${esc(m[2])}`;
+        list.appendChild(row);
+        while (list.children.length > 100) list.removeChild(list.firstElementChild);
+        list.scrollTop = list.scrollHeight;
+      }
+    };
+  } catch { if (status) status.textContent = 'Offline'; }
+}
+
+function renderWatch() {
+  const pane = document.getElementById('pane-watch');
+  const s = state.watchItem;
+  if (!s) return;
+  const isTw = state.watchSource === 'twitch';
+  const activeQ = s.qualities?.[state.watchQualityIdx] || s.qualities?.[0];
+  const isFollowed = isTw && store.twitchFollows.some((f) => f.login === s.login);
+  const isSaved = !isTw && store.watchLater.some((w) => w.videoId === s.videoId);
+
+  pane.innerHTML = `
+    <div class="m-player-nav">
+      <button type="button" class="m-pill-btn" id="w-back">← Back</button>
+      <button type="button" class="m-pill-btn" id="w-home">Home</button>
+      <span class="m-ad-pill" id="w-ad-pill">${isTw ? 'Twitch Ad-Free' : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span>
+    </div>
+    <div class="m-player-box">
+      ${s.mode === 'embed' ? `<iframe src="${esc(s.embedUrl)}" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>` : `
+        <video id="w-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>
+        <div class="m-player-controls">
+          <div class="m-scrub" id="w-scrub">
+            <div class="m-scrub-track">
+              <div class="m-scrub-fill ${isTw ? 'tw' : ''}" id="w-fill" style="width:${s.isLive ? '100%' : '0%'}"></div>
+              <div class="m-scrub-knob" id="w-knob" style="left:${s.isLive ? '100%' : '0%'}"></div>
+            </div>
+          </div>
+          <div class="m-ctrl-row">
+            <button type="button" class="m-pbtn" id="w-play">⏸</button>
+            <button type="button" class="m-pbtn" id="w-rew">-10s</button>
+            <button type="button" class="m-pbtn" id="w-fwd">+10s</button>
+            <button type="button" class="m-pbtn" id="w-mute">🔊</button>
+            ${s.isLive
+              ? `<button type="button" class="m-live-btn" id="w-live">● LIVE</button>`
+              : `<span style="font-size:0.7rem;color:#fff" id="w-time">0:00</span>`}
+            ${s.qualities?.length > 1 ? `<select class="m-q-sel" id="w-q">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>${esc(q.label)}</option>`).join('')}</select>` : ''}
+            <button type="button" class="m-pbtn" id="w-fs">⛶</button>
+          </div>
+        </div>`}
+    </div>
+    <div class="m-watch-meta">
+      <h2 class="m-watch-title">${esc(s.title)}</h2>
+      <div class="m-watch-ch-row">
+        ${avHtml(s.avatar, isTw ? s.displayName : s.channel, isTw)}
+        <div>
+          <div style="font-weight:700;font-size:0.9rem">${esc(isTw ? s.displayName : s.channel)}</div>
+          <div class="m-card-meta">${esc(isTw ? `${s.viewersText}${s.game ? ` · ${s.game}` : ''}` : (s.isLive ? 'LIVE' : 'Ad-Free Stream'))}</div>
+        </div>
+      </div>
+      <div class="m-watch-actions">
+        ${isTw
+          ? `<button type="button" class="m-btn ${isFollowed ? '' : 'tw'}" id="w-follow">${isFollowed ? 'Following ✓' : 'Follow'}</button>`
+          : `<button type="button" class="m-btn ${isSaved ? '' : 'primary'}" id="w-save">${isSaved ? 'Saved ✓' : 'Save Watch Later'}</button>`}
+        <button type="button" class="m-btn" id="w-share">Share</button>
+      </div>
+    </div>
+    ${isTw
+      ? `<div class="m-chat-box"><div class="m-chat-head"><span>● Twitch Chat</span><span id="w-chat-status" style="color:var(--ct-text-dim)">Connecting...</span></div><div class="m-chat-list" id="w-chat-list"></div></div>`
+      : state.homeVideos.length ? `<div style="padding:0 12px"><div class="m-sec-head"><span>Up Next</span></div><div class="m-grid">${state.homeVideos.filter((v) => v.videoId !== s.videoId).slice(0, 6).map((v) => `<article class="m-card" data-up-yt="${esc(v.videoId)}" data-up-t="${esc(v.title)}" data-up-c="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" style="width:96px;height:54px" alt="" loading="lazy" decoding="async"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div></div>` : ''}
+  `;
+  hideBrokenImgs(pane);
+  pane.querySelector('#w-back').onclick = goBack;
+  pane.querySelector('#w-home').onclick = goHome;
+  pane.querySelector('#w-follow')?.addEventListener('click', () => {
+    const idx = store.twitchFollows.findIndex((f) => f.login === s.login);
+    if (idx >= 0) store.twitchFollows.splice(idx, 1);
+    else store.twitchFollows.unshift({ login: s.login, displayName: s.displayName, avatar: s.avatar });
+    saveStore();
+    toast(idx >= 0 ? 'Unfollowed' : `Following ${s.displayName}!`);
+    renderWatch();
+  });
+  pane.querySelector('#w-share')?.addEventListener('click', () => {
+    const url = isTw ? `https://www.twitch.tv/${s.login}` : `https://www.youtube.com/watch?v=${s.videoId}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    toast('Link copied!');
+  });
+  pane.querySelectorAll('[data-up-yt]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.upYt, el.dataset.upT, el.dataset.upC)));
+  pane.querySelector('#w-save')?.addEventListener('click', () => {
+    const idx = store.watchLater.findIndex((w) => w.videoId === s.videoId);
+    if (idx >= 0) store.watchLater.splice(idx, 1);
+    else store.watchLater.unshift({ videoId: s.videoId, title: s.title, channel: s.channel, thumbnail: s.thumbnail });
+    saveStore();
+    toast(idx >= 0 ? 'Removed' : 'Saved to Watch Later!');
+    renderWatch();
+  });
+
+  if (s.mode === 'embed' || !activeQ?.videoUrl) return;
+  const video = document.getElementById('w-video');
+  if (activeQ.isHls && window.Hls?.isSupported()) {
+    const cfg = store.ecoMode
+      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 12, maxMaxBufferLength: 24, backBufferLength: 120, maxBufferSize: 20 * 1000 * 1000, capLevelToPlayerSize: true }
+      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 24, maxMaxBufferLength: 60, backBufferLength: 600, maxBufferSize: 50 * 1000 * 1000, capLevelToPlayerSize: true };
+    if (isTw && window.Hls.DefaultConfig?.loader) {
+      const BaseLoader = window.Hls.DefaultConfig.loader;
+      cfg.loader = class AdStripLoader extends BaseLoader {
+        load(ctx, config, cbs) {
+          const orig = cbs.onSuccess;
+          cbs.onSuccess = (resp, stats, c, net) => {
+            if (typeof resp?.data === 'string' && resp.data.includes('#EXTM3U')) {
+              const cleaned = stripTwitchAdLines(resp.data);
+              resp.data = cleaned.text;
+              if (cleaned.stripped > 0) {
+                state.adsStripped += cleaned.stripped;
+                const p = document.getElementById('w-ad-pill');
+                if (p) p.textContent = `Ad-Free · ${state.adsStripped} blocked`;
+              }
+            }
+            orig(resp, stats, c, net);
+          };
+          super.load(ctx, config, cbs);
+        }
+      };
+    }
+    hls = new window.Hls(cfg);
+    hls.loadSource(activeQ.videoUrl);
+    hls.attachMedia(video);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+  } else {
+    video.src = activeQ.videoUrl;
+    video.play().catch(() => {});
+  }
+
+  const sync = () => {
+    const pb = document.getElementById('w-play');
+    if (pb) pb.textContent = video.paused ? '▶' : '⏸';
+    const fill = document.getElementById('w-fill');
+    const knob = document.getElementById('w-knob');
+    if (s.isLive) {
+      const has = video.seekable?.length > 0;
+      const st = has ? video.seekable.start(0) : 0;
+      const en = has ? video.seekable.end(video.seekable.length - 1) : (video.currentTime || 1);
+      const pct = Math.max(0, Math.min(100, ((video.currentTime - st) / Math.max(1, en - st)) * 100));
+      if (fill) fill.style.width = `${pct}%`;
+      if (knob) knob.style.left = `${pct}%`;
+      const lb = document.getElementById('w-live');
+      const behind = Math.max(0, en - video.currentTime);
+      if (lb) {
+        lb.classList.toggle('behind', behind > 22);
+        lb.textContent = behind > 22 ? `-${fmtTime(behind)} · LIVE` : '● LIVE';
+      }
+    } else {
+      const dur = video.duration || s.durationSec || 1;
+      const pct = Math.max(0, Math.min(100, (video.currentTime / dur) * 100));
+      if (fill) fill.style.width = `${pct}%`;
+      if (knob) knob.style.left = `${pct}%`;
+      const tm = document.getElementById('w-time');
+      if (tm) tm.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
+      if (store.sponsorBlock && !video.paused) {
+        for (const seg of sbSegs) {
+          if (video.currentTime >= seg.start && video.currentTime < seg.end - 0.5 && !sbSkipped.has(seg.uuid)) {
+            sbSkipped.add(seg.uuid);
+            video.currentTime = seg.end;
+            toast(`Skipped ${seg.label}`);
+          }
+        }
+      }
+    }
+  };
+  video.addEventListener('timeupdate', sync);
+  video.addEventListener('play', sync);
+  video.addEventListener('pause', sync);
+
+  const seekDelta = (d) => {
+    const st = video.seekable?.length ? video.seekable.start(0) : 0;
+    const en = video.seekable?.length ? video.seekable.end(video.seekable.length - 1) - 0.5 : (video.duration || video.currentTime + 10);
+    video.currentTime = Math.max(st, Math.min(en, video.currentTime + d));
+    sync();
+  };
+  pane.querySelector('#w-play').onclick = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+  pane.querySelector('#w-rew').onclick = () => seekDelta(-10);
+  pane.querySelector('#w-fwd').onclick = () => seekDelta(10);
+  pane.querySelector('#w-mute')?.addEventListener('click', (e) => {
+    video.muted = !video.muted;
+    e.currentTarget.textContent = video.muted ? '🔇' : '🔊';
+  });
+  // Auto-hide controls after 3.5s while playing; tap video to reveal
+  const ctrlEl = pane.querySelector('.m-player-controls');
+  const boxEl = pane.querySelector('.m-player-box');
+  const bumpCtrls = () => {
+    if (!ctrlEl) return;
+    ctrlEl.classList.remove('hidden');
+    clearTimeout(ctrlHideTimer);
+    if (!video.paused) ctrlHideTimer = setTimeout(() => ctrlEl.classList.add('hidden'), 3500);
+  };
+  let lastTap = 0;
+  boxEl?.addEventListener('click', (e) => {
+    if (e.target.closest('.m-player-controls, button, select')) { bumpCtrls(); return; }
+    const now = Date.now();
+    if (now - lastTap < 280) {
+      const rect = boxEl.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / rect.width;
+      if (x < 0.35) { seekDelta(-10); toast('-10s'); }
+      else if (x > 0.65) { seekDelta(10); toast('+10s'); }
+      else boxEl.requestFullscreen?.().catch(() => {});
+    } else if (ctrlEl?.classList.contains('hidden')) bumpCtrls();
+    else { ctrlEl?.classList.add('hidden'); }
+    lastTap = now;
+  });
+  video.addEventListener('play', bumpCtrls);
+  video.addEventListener('pause', () => { clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); });
+  pane.querySelector('#w-live')?.addEventListener('click', () => {
+    if (video.seekable?.length) { video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 1); video.play().catch(() => {}); }
+  });
+  pane.querySelector('#w-q')?.addEventListener('change', (e) => { state.watchQualityIdx = Number(e.target.value); renderWatch(); });
+  pane.querySelector('#w-fs')?.addEventListener('click', () => {
+    const box = pane.querySelector('.m-player-box');
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else box?.requestFullscreen?.().catch(() => video.requestFullscreen?.());
+  });
+  const scrub = pane.querySelector('#w-scrub');
+  scrub?.addEventListener('pointerdown', (ev) => {
+    const rect = scrub.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    if (s.isLive && video.seekable?.length) {
+      const st = video.seekable.start(0), en = video.seekable.end(video.seekable.length - 1);
+      video.currentTime = st + pct * Math.max(1, en - st);
+    } else video.currentTime = pct * (video.duration || s.durationSec || 1);
+    sync();
+  });
+
+  if (isTw) connectTwitchChat(s.login);
+}
+
+// ---------------- LIBRARY & CUSTOMIZATION ----------------
+function renderLibrary() {
+  const pane = document.getElementById('pane-library');
+  pane.innerHTML = `
+    <div class="m-hero">
+      <div class="m-hero-eyebrow">ClearTube Android · Local Account</div>
+      <h1>Your Library &amp; Studio</h1>
+      <p>100% private on your phone — zero Google login required.</p>
+    </div>
+    <div class="m-sec-head"><span>Themes</span></div>
+    <div class="m-theme-grid">${THEMES.map((t) => `<button type="button" class="m-theme-btn ${store.theme === t ? 'active' : ''}" data-th="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
+    <div class="m-sec-head">
+      <span>Data Saver / Eco Mode</span>
+      <button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">${store.ecoMode ? 'ON' : 'OFF'}</button>
+    </div>
+    <div class="m-card-meta" style="margin:-4px 0 10px">Caps quality to 480p, cuts HLS RAM buffer to 20 MB, pauses blur &amp; background chat to save battery/data.</div>
+    <div class="m-sec-head">
+      <span>SponsorBlock Auto-Skip</span>
+      <button type="button" class="m-pill-btn ${store.sponsorBlock ? 'primary' : ''}" id="lib-sb">${store.sponsorBlock ? 'ON' : 'OFF'}</button>
+    </div>
+    <div class="m-sec-head"><span>Followed Twitch (${store.twitchFollows.length})</span></div>
+    ${store.twitchFollows.length ? `<div class="m-chips">${store.twitchFollows.map((f) => `<button type="button" class="m-chip" data-lib-tw="${esc(f.login)}">● ${esc(f.displayName)}</button>`).join('')}</div>` : `<div class="m-card-meta">Follow streamers on the Twitch tab.</div>`}
+    <div class="m-sec-head"><span>Watch Later (${store.watchLater.length})</span></div>
+    <div class="m-grid">${store.watchLater.slice(0, 10).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>
+    <div class="m-sec-head"><span>Watch History (${store.history.length})</span><button type="button" class="m-pill-btn" id="lib-clear-hist">Clear</button></div>
+    <div class="m-grid">${store.history.slice(0, 12).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>
+  `;
+  pane.querySelectorAll('[data-th]').forEach((b) => b.addEventListener('click', () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.dataset.th}`); }));
+  pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Data Saver / Eco ON' : 'Balanced Mode ON'); });
+  pane.querySelector('#lib-sb')?.addEventListener('click', () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); });
+  pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
+  pane.querySelectorAll('[data-lib-tw]').forEach((b) => b.addEventListener('click', () => openTwitchStream(b.dataset.libTw)));
+  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
+}
+
+// ---------------- INIT ----------------
+function init() {
+  applyTheme();
+  document.getElementById('mm-play').textContent = '⏸';
+  document.getElementById('mm-next').textContent = '⏭';
+  document.getElementById('mm-close').textContent = '×';
+
+  document.getElementById('btn-top-back').onclick = goBack;
+  document.getElementById('btn-top-home').onclick = goHome;
+  document.getElementById('btn-top-theme').onclick = () => switchTab('library');
+  document.querySelectorAll('.m-nav-btn').forEach((b) => b.addEventListener('click', () => b.dataset.tab === 'home' ? goHome() : switchTab(b.dataset.tab)));
+
+  const sInput = document.getElementById('m-search-input');
+  const sDrop = document.getElementById('m-suggest-drop');
+  document.getElementById('m-search-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sDrop.classList.remove('open');
+    searchHome(sInput.value);
+  });
+  const paintSearchHist = () => {
+    const hist = store.searchHistory || [];
+    if (!hist.length) { sDrop.classList.remove('open'); return; }
+    sDrop.innerHTML = hist.map((x) => `<div class="m-sug-row" data-s="${esc(x)}"><span>🕒 ${esc(x)}</span><button type="button" class="m-icon-btn" style="width:24px;height:24px" data-s-rm="${esc(x)}">×</button></div>`).join('');
+    sDrop.classList.add('open');
+    sDrop.querySelectorAll('[data-s-rm]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.searchHistory = store.searchHistory.filter((h) => h !== b.dataset.sRm);
+      saveStore();
+      paintSearchHist();
+    }));
+    sDrop.querySelectorAll('[data-s]').forEach((r) => r.addEventListener('click', () => { sInput.value = r.dataset.s; sDrop.classList.remove('open'); searchHome(r.dataset.s); }));
+  };
+  sInput.addEventListener('focus', () => { if (!sInput.value.trim()) paintSearchHist(); });
+  sInput.addEventListener('input', () => {
+    clearTimeout(sugTimer);
+    const q = sInput.value.trim();
+    if (!q) { paintSearchHist(); return; }
+    sugTimer = setTimeout(async () => {
+      const sugs = await ytSuggest(q);
+      if (!sugs.length) { sDrop.classList.remove('open'); return; }
+      sDrop.innerHTML = sugs.map((x) => `<div class="m-sug-row" data-s="${esc(x)}"><span>${esc(x)}</span></div>`).join('');
+      sDrop.classList.add('open');
+      sDrop.querySelectorAll('[data-s]').forEach((r) => r.addEventListener('click', () => { sInput.value = r.dataset.s; sDrop.classList.remove('open'); searchHome(r.dataset.s); }));
+    }, 240);
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('#m-search-form, #m-suggest-drop')) sDrop.classList.remove('open'); });
+
+  const audio = document.getElementById('m-audio-el');
+  audio.addEventListener('timeupdate', () => {
+    const f = document.getElementById('m-now-fill');
+    const k = document.getElementById('m-now-knob');
+    const c = document.getElementById('m-now-cur');
+    const d = document.getElementById('m-now-dur');
+    if (audio.duration && f && k) {
+      const pct = Math.max(0, Math.min(100, (audio.currentTime / audio.duration) * 100));
+      f.style.width = `${pct}%`;
+      k.style.left = `${pct}%`;
+    }
+    if (c) c.textContent = fmtTime(audio.currentTime);
+    if (d && audio.duration) d.textContent = fmtTime(audio.duration);
+  });
+  audio.addEventListener('ended', () => {
+    if (state.musicRepeat) { audio.currentTime = 0; audio.play().catch(() => {}); return; }
+    if (state.musicShuffle && state.musicQueue.length > 1) {
+      playMusicTrack(state.musicQueue, Math.floor(Math.random() * state.musicQueue.length));
+      return;
+    }
+    if (state.musicIdx + 1 < state.musicQueue.length) playMusicTrack(state.musicQueue, state.musicIdx + 1);
+  });
+  document.getElementById('mm-open').onclick = () => {
+    if (!state.musicCur) return;
+    state.musicTab = 'now';
+    switchTab('music');
+    renderMusic();
+  };
+  document.getElementById('mm-play').onclick = () => {
+    const iconTxt = audio.paused ? '⏸' : '▶';
+    if (audio.paused) audio.play().catch(() => {}); else audio.pause();
+    document.getElementById('mm-play').textContent = iconTxt;
+    const mp = document.getElementById('mn-play');
+    if (mp) mp.textContent = iconTxt;
+  };
+  document.getElementById('mm-next').onclick = () => {
+    if (!state.musicQueue.length) return;
+    const nextIdx = state.musicShuffle ? Math.floor(Math.random() * state.musicQueue.length) : (state.musicIdx + 1) % state.musicQueue.length;
+    playMusicTrack(state.musicQueue, nextIdx);
+  };
+  document.getElementById('mm-close').onclick = () => { audio.pause(); document.getElementById('m-mini-music').style.display = 'none'; };
+
+  // Save battery & mobile data when app is backgrounded
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && chatWs) {
+      try { chatWs.close(); } catch {}
+      chatWs = null;
+    } else if (!document.hidden && state.tab === 'watch' && state.watchSource === 'twitch' && state.watchItem?.login && !chatWs) {
+      connectTwitchChat(state.watchItem.login);
+    }
+  });
+
+  // Android hardware back button
+  if (window.Capacitor?.Plugins?.App?.addListener) {
+    window.Capacitor.Plugins.App.addListener('backButton', () => {
+      if (state.stack.length || state.tab !== 'home') goBack();
+      else window.Capacitor.Plugins.App.exitApp?.();
+    });
+  }
+
+  loadHome('All');
+}
+
+init();
