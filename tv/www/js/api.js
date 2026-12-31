@@ -12,6 +12,55 @@ const PIPED_FALLBACKS = [
   'https://pipedapi.kavin.rocks'
 ];
 
+// Dynamic Ad-Blocker Rules (auto-updated from GitHub Releases without reinstalling!)
+const ADBLOCK_RULES_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/adblock-rules.json';
+const ADBLOCK_STORE_KEY = 'ct_adblock_rules_v1';
+
+let activeRules = {
+  version: 'built-in',
+  twitchAdDateRangeRegex: 'TWITCH-STITCHED-AD|X-TV-TWITCH-AD|AMAZON-ADSYSTEM|STITCHED-AD|AD-BREAK',
+  twitchAdExtInfRegex: 'stitched|amazon|commercial|midroll|preroll|twitch-ad',
+  twitchPlayerTypes: ['embed', 'site'],
+  pipedInstances: [...PIPED_FALLBACKS],
+  sponsorCategories: ['sponsor', 'selfpromo', 'intro', 'outro']
+};
+
+try {
+  const saved = JSON.parse(localStorage.getItem(ADBLOCK_STORE_KEY) || 'null');
+  if (saved?.version && Array.isArray(saved.pipedInstances)) {
+    activeRules = { ...activeRules, ...saved };
+  }
+} catch {}
+
+function safeRegex(pat, fallback) {
+  try { return new RegExp(pat, 'i'); } catch { return new RegExp(fallback, 'i'); }
+}
+
+export function getAdblockRulesVersion() {
+  return activeRules.version || 'built-in';
+}
+
+export async function syncAdblockRules() {
+  try {
+    const r = await httpJson(`${ADBLOCK_RULES_URL}?t=${Date.now()}`);
+    if (r?.version && typeof r.twitchAdDateRangeRegex === 'string') {
+      new RegExp(r.twitchAdDateRangeRegex, 'i');
+      new RegExp(r.twitchAdExtInfRegex || 'stitched', 'i');
+      activeRules = {
+        version: String(r.version),
+        twitchAdDateRangeRegex: r.twitchAdDateRangeRegex,
+        twitchAdExtInfRegex: r.twitchAdExtInfRegex || activeRules.twitchAdExtInfRegex,
+        twitchPlayerTypes: Array.isArray(r.twitchPlayerTypes) && r.twitchPlayerTypes.length ? r.twitchPlayerTypes : activeRules.twitchPlayerTypes,
+        pipedInstances: Array.isArray(r.pipedInstances) && r.pipedInstances.length ? r.pipedInstances : activeRules.pipedInstances,
+        sponsorCategories: Array.isArray(r.sponsorCategories) && r.sponsorCategories.length ? r.sponsorCategories : activeRules.sponsorCategories
+      };
+      try { localStorage.setItem(ADBLOCK_STORE_KEY, JSON.stringify(activeRules)); } catch {}
+      return { ok: true, version: activeRules.version };
+    }
+  } catch {}
+  return { ok: false, version: activeRules.version };
+}
+
 const apiCache = new Map(); // key -> { at, val }
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE = 40;
@@ -207,7 +256,8 @@ export async function ytGetStream(videoId) {
     } catch {}
   }
 
-  // 2. Try Piped public API fallback
+  // 2. Try Piped public API fallback (auto-updated list!)
+  for (const base of activeRules.pipedInstances) {
   for (const base of PIPED_FALLBACKS) {
     try {
       const p = await httpJson(`${base}/streams/${videoId}`);
@@ -274,7 +324,8 @@ export async function ytGetAudioUrl(videoId) {
 
 export async function getSponsorSegments(videoId) {
   try {
-    const data = await httpJson(`https://sponsor.ajay.app/api/skipSegments?videoID=${videoId}&categories=["sponsor","selfpromo","intro","outro"]`);
+    const cats = encodeURIComponent(JSON.stringify(activeRules.sponsorCategories));
+    const data = await httpJson(`https://sponsor.ajay.app/api/skipSegments?videoID=${videoId}&categories=${cats}`);
     return (Array.isArray(data) ? data : []).map((x) => ({ uuid: x.UUID, start: x.segment[0], end: x.segment[1], label: x.category }));
   } catch { return []; }
 }
@@ -388,7 +439,7 @@ export async function twitchGetStream(loginRaw) {
   if (!u?.stream) throw new Error(`${login} is currently offline.`);
 
   let tok = null;
-  for (const playerType of ['embed', 'site']) {
+  for (const playerType of activeRules.twitchPlayerTypes) {
     try {
       const td = await twitchGql(
         `query($login: String!, $playerType: String!) { streamPlaybackAccessToken(channelName: $login, params: { platform: "web", playerBackend: "mediaplayer", playerType: $playerType }) { value signature } }`,
@@ -460,8 +511,10 @@ export async function twitchCheckFollowedLive(logins = []) {
   } catch { return {}; }
 }
 
-// Client-side Twitch Ad-Filter helper for hls.js loader
+// Client-side Twitch Ad-Filter helper for hls.js loader (uses auto-updated rules!)
 export function stripTwitchAdLines(m3u8) {
+  const drRe = safeRegex(activeRules.twitchAdDateRangeRegex, 'TWITCH-STITCHED-AD|X-TV-TWITCH-AD|AMAZON-ADSYSTEM|STITCHED-AD');
+  const eiRe = safeRegex(activeRules.twitchAdExtInfRegex, 'stitched|amazon|commercial');
   const lines = String(m3u8 || '').split(/\r?\n/);
   const out = [];
   let inAd = false;
@@ -469,10 +522,10 @@ export function stripTwitchAdLines(m3u8) {
   let stripped = 0;
   for (const line of lines) {
     const u = line.toUpperCase();
-    if (u.startsWith('#EXT-X-DATERANGE') && /TWITCH-STITCHED-AD|X-TV-TWITCH-AD|AMAZON-ADSYSTEM|STITCHED-AD/i.test(line)) { stripped++; continue; }
+    if (u.startsWith('#EXT-X-DATERANGE') && drRe.test(line)) { stripped++; continue; }
     if (u.startsWith('#EXT-X-CUE-OUT')) { inAd = true; stripped++; continue; }
     if (u.startsWith('#EXT-X-CUE-IN')) { inAd = false; continue; }
-    if (u.startsWith('#EXTINF') && (inAd || /stitched|amazon|commercial/i.test(line))) { skipNext = true; stripped++; continue; }
+    if (u.startsWith('#EXTINF') && (inAd || eiRe.test(line))) { skipNext = true; stripped++; continue; }
     if (skipNext) { skipNext = false; if (line && !line.startsWith('#')) continue; }
     if (inAd && line && !line.startsWith('#')) continue;
     out.push(line);

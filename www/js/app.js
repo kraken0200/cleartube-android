@@ -1,7 +1,7 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
   getRecommendedQueries, ytmSearch, twitchBrowse, twitchSearch, twitchGetStream,
-  twitchCheckFollowedLive, stripTwitchAdLines, fmtTime
+  twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 
 const STORE_KEY = 'ct_mobile_store_v1';
@@ -1016,6 +1016,10 @@ function renderLibrary() {
       <button type="button" class="m-pill-btn ${state.updateInfo ? 'primary' : ''}" id="lib-update">${state.updateInfo ? `⬇ Update v${esc(state.updateInfo.version)}` : (esc(state.updateStatus) || 'Check Updates')}</button>
     </div>
     <div class="m-sec-head">
+      <span>Ad-Blocker Rules (${esc(getAdblockRulesVersion())})</span>
+      <button type="button" class="m-pill-btn" id="lib-adblock-sync">Sync Rules</button>
+    </div>
+    <div class="m-sec-head">
       <span>Data Saver / Eco Mode</span>
       <button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">${store.ecoMode ? 'ON' : 'OFF'}</button>
     </div>
@@ -1033,6 +1037,11 @@ function renderLibrary() {
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.addEventListener('click', () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.dataset.th}`); }));
   pane.querySelector('#lib-update')?.addEventListener('click', () => state.updateInfo ? installAvailableUpdate() : checkForUpdate(false));
+  pane.querySelector('#lib-adblock-sync')?.addEventListener('click', async () => {
+    const r = await syncAdblockRules();
+    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
+    renderLibrary();
+  });
   pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Data Saver / Eco ON' : 'Balanced Mode ON'); });
   pane.querySelector('#lib-sb')?.addEventListener('click', () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); });
   pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
@@ -1148,7 +1157,7 @@ function init() {
   }
 
   loadHome('All');
-  setTimeout(() => checkForUpdate(true), 3500);
+  setTimeout(() => { checkForUpdate(true); syncAdblockRules(); }, 3500);
 }
 
 init();

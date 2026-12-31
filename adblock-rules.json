@@ -1,0 +1,11 @@
+{
+  "version": "2026.12.31",
+  "twitchAdDateRangeRegex": "TWITCH-STITCHED-AD|X-TV-TWITCH-AD|AMAZON-ADSYSTEM|STITCHED-AD|AD-BREAK",
+  "twitchAdExtInfRegex": "stitched|amazon|commercial|midroll|preroll|twitch-ad",
+  "twitchPlayerTypes": ["embed", "site"],
+  "pipedInstances": [
+    "https://api.piped.private.coffee",
+    "https://pipedapi.kavin.rocks"
+  ],
+  "sponsorCategories": ["sponsor", "selfpromo", "intro", "outro"]
+}

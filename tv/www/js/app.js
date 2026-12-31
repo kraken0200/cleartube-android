@@ -1,7 +1,7 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
   getRecommendedQueries, ytmSearch, twitchBrowse, twitchGetStream,
-  twitchCheckFollowedLive, stripTwitchAdLines, fmtTime
+  twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 import { installSpatialNav, setFocus, focusFirst, getFocused } from './spatial-nav.js';
 
@@ -779,6 +779,7 @@ function renderLibrary() {
     <div class="tv-sec-title">Engine, Updates &amp; Performance</div>
     <div class="chips-row">
       <button type="button" class="chip tv-focusable ${state.updateInfo ? 'primary' : ''}" id="tvl-update">${state.updateInfo ? `⬇ Update to v${esc(state.updateInfo.version)}` : (esc(state.updateStatus) || 'Check for Updates')}</button>
+      <button type="button" class="chip tv-focusable" id="tvl-adblock">Adblock Rules: ${esc(getAdblockRulesVersion())}</button>
       <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
       <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
     </div>
@@ -786,6 +787,11 @@ function renderLibrary() {
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.textContent}`); });
   pane.querySelector('#tvl-update').onclick = () => state.updateInfo ? installAvailableUpdate() : checkForUpdate(false);
+  pane.querySelector('#tvl-adblock').onclick = async () => {
+    const r = await syncAdblockRules();
+    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
+    renderLibrary();
+  };
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Firestick Eco Mode ON (16 MB buffer)' : 'Balanced Mode ON (60fps zero-blur)'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); };
   pane.querySelectorAll('[data-yt-play]').forEach((b) => b.onclick = () => openYtVideo(b.dataset.ytPlay, b.dataset.ytT, b.dataset.ytC));
@@ -851,6 +857,6 @@ function init() {
   }
 
   loadHome('All');
-  setTimeout(() => checkForUpdate(true), 3500);
+  setTimeout(() => { checkForUpdate(true); syncAdblockRules(); }, 3500);
 }
 init();

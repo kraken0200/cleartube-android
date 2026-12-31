@@ -1,0 +1,50 @@
+name: Auto-Update Ad-Blocker Rules
+
+on:
+  schedule:
+    - cron: '0 6 * * *' # Daily check at 6 AM UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Probe live Piped fallback instances & refresh adblock-rules.json
+        run: |
+          node -e '
+            const fs = require("fs");
+            const candidates = [
+              "https://api.piped.private.coffee",
+              "https://pipedapi.kavin.rocks",
+              "https://pipedapi.adminforge.de",
+              "https://pipedapi.ducks.party"
+            ];
+            (async () => {
+              const live = [];
+              for (const u of candidates) {
+                try {
+                  const r = await fetch(u + "/trending?region=US", { signal: AbortSignal.timeout(6000) });
+                  if (r.ok) live.push(u);
+                } catch {}
+              }
+              const cur = JSON.parse(fs.readFileSync("adblock-rules.json", "utf8"));
+              const d = new Date();
+              cur.version = `${d.getUTCFullYear()}.${String(d.getUTCMonth()+1).padStart(2,"0")}.${String(d.getUTCDate()).padStart(2,"0")}`;
+              if (live.length) cur.pipedInstances = live;
+              fs.writeFileSync("adblock-rules.json", JSON.stringify(cur, null, 2) + "\n");
+              console.log("Updated rules:", cur);
+            })();
+          '
+
+      - name: Publish refreshed adblock-rules.json to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          files: adblock-rules.json
+          fail_on_unmatched_files: false

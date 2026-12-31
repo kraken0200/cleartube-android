@@ -133,6 +133,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout adblock-rules.json
+        uses: actions/checkout@v4
+
       - name: Download Android Phone APK
         uses: actions/download-artifact@v4
         with:
@@ -148,14 +151,14 @@ jobs:
         with:
           name: ClearTube-Firestick-APK
 
-      - name: Generate version.json for In-App Auto-Updater
+      - name: Generate version.json & copy adblock-rules.json
         run: |
           cat <<EOF > version.json
           {
-            "androidVersion": "1.4.0",
-            "androidVersionCode": 4,
-            "tvVersion": "1.2.0",
-            "tvVersionCode": 3,
+            "androidVersion": "1.4.1",
+            "androidVersionCode": 5,
+            "tvVersion": "1.2.1",
+            "tvVersionCode": 4,
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
             "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
             "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk"
@@ -169,7 +172,7 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'android-latest' }}
           name: ClearTube APKs (Android, Google TV & Firestick)
           body: |
-            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat + **in-app auto-updater**!).
+            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat + **in-app auto-updater & auto-updating ad-blocker rules**!).
 
             ### Direct Download Links
             - **ClearTube Android APK (Phone / Tablet):**
@@ -183,5 +186,6 @@ jobs:
             ClearTube-GoogleTV.apk
             ClearTube-Firestick.apk
             version.json
+            adblock-rules.json
           draft: false
           prerelease: false
