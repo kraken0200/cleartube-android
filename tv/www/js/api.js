@@ -1,0 +1,481 @@
+/* ==========================================================================
+   ClearTube Android API Layer — Native CapacitorHttp (CORS-Free!)
+   Supports: YouTube InnerTube, YouTube Music, Twitch GQL + Ad-Stripped HLS,
+   SponsorBlock, YouTube Suggest, and Private Local Recommender.
+   ========================================================================== */
+
+const TWITCH_CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
+const YT_CTX = { client: { clientName: 'WEB', clientVersion: '2.20250401.00.00', hl: 'en', gl: 'US' } };
+const YTM_CTX = { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250401.01.00', hl: 'en', gl: 'US' } };
+const PIPED_FALLBACKS = [
+  'https://api.piped.private.coffee',
+  'https://pipedapi.kavin.rocks'
+];
+
+const apiCache = new Map(); // key -> { at, val }
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE = 40;
+let suggestAbort = null;
+
+function cacheGet(key) {
+  const hit = apiCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) { apiCache.delete(key); return null; }
+  return hit.val;
+}
+function cacheSet(key, val) {
+  apiCache.set(key, { at: Date.now(), val });
+  if (apiCache.size > MAX_CACHE) apiCache.delete(apiCache.keys().next().value);
+}
+
+async function httpJson(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function httpText(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
+export function fmtCount(n) {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 10_000 ? 0 : 1)}K`;
+  return String(num);
+}
+
+export function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (x) => String(x).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${m}:${pad(r)}`;
+}
+
+// ---------------- YouTube Search (InnerTube) ----------------
+function extractRuns(obj) {
+  if (!obj) return '';
+  if (typeof obj === 'string') return obj;
+  if (obj.simpleText) return obj.simpleText;
+  if (Array.isArray(obj.runs)) return obj.runs.map((r) => r.text || '').join('');
+  return '';
+}
+
+function walkVideos(node, out = [], seen = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) walkVideos(x, out, seen); return out; }
+  if (node.videoRenderer?.videoId) {
+    const v = node.videoRenderer;
+    if (!seen.has(v.videoId)) {
+      seen.add(v.videoId);
+      const dur = extractRuns(v.lengthText);
+      const isLive = !dur && (v.badges || []).some((b) => /LIVE/i.test(b?.metadataBadgeRenderer?.label || ''));
+      out.push({
+        videoId: v.videoId,
+        title: extractRuns(v.title),
+        channel: extractRuns(v.ownerText || v.longBylineText),
+        channelId: v.ownerText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '',
+        avatar: v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url || '',
+        thumbnail: v.thumbnail?.thumbnails?.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+        duration: isLive ? 'LIVE' : dur,
+        isLive,
+        views: extractRuns(v.shortViewCountText || v.viewCountText),
+        age: extractRuns(v.publishedTimeText),
+        url: `https://www.youtube.com/watch?v=${v.videoId}`
+      });
+    }
+    return out;
+  }
+  if (node.reelItemRenderer?.videoId && !seen.has(node.reelItemRenderer.videoId)) {
+    const r = node.reelItemRenderer;
+    seen.add(r.videoId);
+    out.push({
+      videoId: r.videoId,
+      title: extractRuns(r.headline) || 'Short',
+      thumbnail: r.thumbnail?.thumbnails?.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${r.videoId}/hqdefault.jpg`,
+      views: extractRuns(r.viewCountText),
+      isShort: true,
+      url: `https://www.youtube.com/shorts/${r.videoId}`
+    });
+    return out;
+  }
+  for (const k of Object.keys(node)) walkVideos(node[k], out, seen);
+  return out;
+}
+
+export async function ytSearch(query, opts = {}) {
+  const cacheKey = `yt:${query}:${opts.type || 'all'}:${opts.limit || 24}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+  const body = { context: YT_CTX, query: String(query || 'popular videos today') };
+  if (opts.params) body.params = opts.params;
+  else if (opts.type === 'short') body.params = 'EgIYAQ%3D%3D';
+  else if (opts.type === 'live') body.params = 'EgJAAQ%3D%3D';
+  const json = await httpJson('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const out = walkVideos(json).slice(0, opts.limit || 24);
+  if (out.length) cacheSet(cacheKey, out);
+  return out;
+}
+
+export async function ytSuggest(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const cached = cacheGet(`sug:${q.toLowerCase()}`);
+  if (cached) return cached;
+  try {
+    if (suggestAbort) suggestAbort.abort();
+    suggestAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const data = await httpJson(
+      `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(q)}`,
+      suggestAbort ? { signal: suggestAbort.signal } : {}
+    );
+    const out = Array.isArray(data?.[1]) ? data[1].slice(0, 8) : [];
+    cacheSet(`sug:${q.toLowerCase()}`, out);
+    return out;
+  } catch { return []; }
+}
+
+// ---------------- Local Taste Recommender ----------------
+export function getRecommendedQueries(store) {
+  const chCounts = new Map();
+  for (const h of (store.history || []).slice(0, 60)) {
+    if (h.channel) chCounts.set(h.channel, (chCounts.get(h.channel) || 0) + 2);
+  }
+  for (const s of (store.searchHistory || []).slice(0, 8)) {
+    chCounts.set(s, (chCounts.get(s) || 0) + 1.5);
+  }
+  const top = [...chCounts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 3);
+  return {
+    personalized: top.length > 0,
+    basis: top,
+    queries: top.length ? top : ['trending videos today']
+  };
+}
+
+// ---------------- YouTube Stream Extraction (Ad-Free Direct + Fallback) ----------------
+export async function ytGetStream(videoId) {
+  // 1. Try YouTube InnerTube ANDROID / TVHTML5 / IOS clients directly
+  const clients = [
+    { clientName: 'ANDROID', clientVersion: '19.09.37', androidSdkVersion: 34, hl: 'en', gl: 'US' },
+    { clientName: 'IOS', clientVersion: '19.09.3', deviceModel: 'iPhone16,2', hl: 'en', gl: 'US' }
+  ];
+  for (const client of clients) {
+    try {
+      const data = await httpJson('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ context: { client }, videoId, contentCheckOk: true, racyCheckOk: true })
+      });
+      const sd = data?.streamingData;
+      const details = data?.videoDetails || {};
+      if (sd?.hlsManifestUrl) {
+        return {
+          ok: true,
+          mode: 'hls',
+          videoId,
+          title: details.title || 'YouTube Video',
+          channel: details.author || 'YouTube',
+          isLive: Boolean(details.isLive || details.isLiveContent),
+          durationSec: Number(details.lengthSeconds) || 0,
+          thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          qualities: [{ label: details.isLive ? 'LIVE' : 'Auto', videoUrl: sd.hlsManifestUrl, isHls: true }]
+        };
+      }
+      const muxed = (sd?.formats || []).filter((f) => f.url && (!f.mimeType || f.mimeType.includes('mp4')));
+      if (muxed.length) {
+        muxed.sort((a, b) => (b.height || 0) - (a.height || 0));
+        return {
+          ok: true,
+          mode: 'mp4',
+          videoId,
+          title: details.title || 'YouTube Video',
+          channel: details.author || 'YouTube',
+          isLive: Boolean(details.isLive),
+          durationSec: Number(details.lengthSeconds) || 0,
+          thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          qualities: muxed.map((f) => ({ label: f.qualityLabel || `${f.height || 360}p`, videoUrl: f.url, isHls: false }))
+        };
+      }
+    } catch {}
+  }
+
+  // 2. Try Piped public API fallback
+  for (const base of PIPED_FALLBACKS) {
+    try {
+      const p = await httpJson(`${base}/streams/${videoId}`);
+      if (p?.hls) {
+        return {
+          ok: true,
+          mode: 'hls',
+          videoId,
+          title: p.title || 'YouTube Video',
+          channel: p.uploader || 'YouTube',
+          isLive: Boolean(p.livestream),
+          durationSec: Number(p.duration) || 0,
+          thumbnail: p.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          qualities: [{ label: p.livestream ? 'LIVE' : 'Auto', videoUrl: p.hls, isHls: true }]
+        };
+      }
+      const audio = (p?.audioStreams || []).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+      const v = (p?.videoStreams || []).filter((x) => !x.videoOnly && x.url);
+      if (v.length) {
+        return {
+          ok: true,
+          mode: 'mp4',
+          videoId,
+          title: p.title || 'YouTube Video',
+          channel: p.uploader || 'YouTube',
+          isLive: false,
+          durationSec: Number(p.duration) || 0,
+          thumbnail: p.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          qualities: v.map((x) => ({ label: x.quality || '720p', videoUrl: x.url, isHls: false })),
+          audioOnlyUrl: audio?.url || ''
+        };
+      }
+    } catch {}
+  }
+
+  // 3. Privacy-enhanced embed fallback (never a dead end!)
+  return {
+    ok: true,
+    mode: 'embed',
+    videoId,
+    title: 'YouTube Video',
+    channel: 'YouTube',
+    isLive: false,
+    thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0`
+  };
+}
+
+export async function ytGetAudioUrl(videoId) {
+  const s = await ytGetStream(videoId);
+  if (s.audioOnlyUrl) return s.audioOnlyUrl;
+  if (s.mode === 'mp4' && s.qualities?.length) return s.qualities[s.qualities.length - 1].videoUrl;
+  // Also try Piped audio directly
+  for (const base of PIPED_FALLBACKS) {
+    try {
+      const p = await httpJson(`${base}/streams/${videoId}`);
+      const best = (p?.audioStreams || []).filter((a) => /mp4|m4a/i.test(a.mimeType || '')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]
+        || (p?.audioStreams || [])[0];
+      if (best?.url) return best.url;
+    } catch {}
+  }
+  return '';
+}
+
+export async function getSponsorSegments(videoId) {
+  try {
+    const data = await httpJson(`https://sponsor.ajay.app/api/skipSegments?videoID=${videoId}&categories=["sponsor","selfpromo","intro","outro"]`);
+    return (Array.isArray(data) ? data : []).map((x) => ({ uuid: x.UUID, start: x.segment[0], end: x.segment[1], label: x.category }));
+  } catch { return []; }
+}
+
+// ---------------- YouTube Music (All Versions!) ----------------
+function walkMusicItems(node, out = [], seen = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) walkMusicItems(x, out, seen); return out; }
+  const r = node.musicResponsiveListItemRenderer;
+  if (r) {
+    const vid = r.playlistItemData?.videoId || r.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+    if (vid && !seen.has(vid)) {
+      seen.add(vid);
+      const title = extractRuns(r.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
+      const sub = extractRuns(r.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
+      const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+      out.push({
+        videoId: vid,
+        title: title || 'Track',
+        artist: sub.split('•')[0]?.trim() || 'Artist',
+        thumbnail: thumbs.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`
+      });
+    }
+    return out;
+  }
+  for (const k of Object.keys(node)) walkMusicItems(node[k], out, seen);
+  return out;
+}
+
+export async function ytmSearch(query) {
+  const cacheKey = `ytm:${query}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+  const json = await httpJson('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ context: YTM_CTX, query: String(query || 'popular songs') })
+  });
+  const out = walkMusicItems(json).slice(0, 30);
+  if (out.length) cacheSet(cacheKey, out);
+  return out;
+}
+
+// ---------------- Twitch Public GQL + Ad-Stripped HLS ----------------
+async function twitchGql(query, variables = {}) {
+  const d = await httpJson('https://gql.twitch.tv/gql', {
+    method: 'POST',
+    headers: { 'Client-ID': TWITCH_CLIENT_ID, 'Content-Type': 'application/json' },
+    body: JSON.stringify([{ query, variables }])
+  });
+  return d?.[0]?.data || {};
+}
+
+export async function twitchBrowse(game = '', sort = 'VIEWER_COUNT') {
+  const safeSort = sort === 'RECENT' ? 'RECENT' : 'VIEWER_COUNT';
+  const cacheKey = `twb:${game || 'all'}:${safeSort}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+  const [sData, gData] = await Promise.all([
+    game
+      ? twitchGql(`query($name: String!, $sort: StreamSort!) { game(name: $name) { streams(first: 30, options: { sort: $sort }) { edges { node { id title viewersCount broadcaster { login displayName profileImageURL(width: 70) } game { displayName name } previewImageURL(width: 440, height: 248) } } } } }`, { name: game, sort: safeSort })
+      : twitchGql(`query($sort: StreamSort!) { streams(first: 30, options: { sort: $sort }) { edges { node { id title viewersCount broadcaster { login displayName profileImageURL(width: 70) } game { displayName name } previewImageURL(width: 440, height: 248) } } } }`, { sort: safeSort }),
+    !game && safeSort === 'VIEWER_COUNT'
+      ? twitchGql(`query { games(first: 30) { edges { node { name displayName viewersCount boxArtURL(width: 150, height: 200) } } } }`)
+      : Promise.resolve(null)
+  ]);
+  const edges = (game ? sData?.game?.streams?.edges : sData?.streams?.edges) || [];
+  const out = {
+    streams: edges.map(({ node }) => ({
+      login: node.broadcaster.login,
+      displayName: node.broadcaster.displayName || node.broadcaster.login,
+      avatar: node.broadcaster.profileImageURL || '',
+      title: node.title || '',
+      game: node.game?.displayName || node.game?.name || '',
+      viewersText: `${fmtCount(node.viewersCount)} watching`,
+      thumbnail: node.previewImageURL || '',
+      isLive: true
+    })),
+    categories: (gData?.games?.edges || []).map(({ node }) => ({
+      name: node.name,
+      displayName: node.displayName || node.name,
+      boxArt: node.boxArtURL || ''
+    }))
+  };
+  if (out.streams.length) cacheSet(cacheKey, out);
+  return out;
+}
+
+export async function twitchSearch(query) {
+  const d = await twitchGql(
+    `query($q: String!) { searchFor(userQuery: $q, platform: "web") { channels { items { login displayName profileImageURL(width: 70) followers { totalCount } stream { id title viewersCount game { displayName name } previewImageURL(width: 440, height: 248) } } } } }`,
+    { q: query }
+  );
+  const items = d?.searchFor?.channels?.items || [];
+  return items.filter((c) => c.stream).map((c) => ({
+    login: c.login,
+    displayName: c.displayName || c.login,
+    avatar: c.profileImageURL || '',
+    title: c.stream.title || '',
+    game: c.stream.game?.displayName || c.stream.game?.name || '',
+    viewersText: `${fmtCount(c.stream.viewersCount)} watching`,
+    thumbnail: c.stream.previewImageURL || '',
+    isLive: true
+  }));
+}
+
+export async function twitchGetStream(loginRaw) {
+  const login = String(loginRaw || '').trim().toLowerCase().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0];
+  const chData = await twitchGql(`query($login: String!) { user(login: $login) { login displayName profileImageURL(width: 100) followers { totalCount } stream { id title viewersCount game { displayName name } previewImageURL(width: 640, height: 360) } } }`, { login });
+  const u = chData?.user;
+  if (!u?.stream) throw new Error(`${login} is currently offline.`);
+
+  let tok = null;
+  for (const playerType of ['embed', 'site']) {
+    try {
+      const td = await twitchGql(
+        `query($login: String!, $playerType: String!) { streamPlaybackAccessToken(channelName: $login, params: { platform: "web", playerBackend: "mediaplayer", playerType: $playerType }) { value signature } }`,
+        { login, playerType }
+      );
+      if (td?.streamPlaybackAccessToken?.value) { tok = td.streamPlaybackAccessToken; break; }
+    } catch {}
+  }
+  if (!tok) throw new Error('Could not get Twitch playback token.');
+
+  const qs = new URLSearchParams({ allow_source: 'true', allow_audio_only: 'true', p: String(Math.floor(Math.random() * 999999)), player: 'twitchweb', sig: tok.signature, token: tok.value });
+  const rawMaster = await httpText(`https://usher.ttvnw.net/api/channel/hls/${encodeURIComponent(login)}.m3u8?${qs}`);
+  const lines = rawMaster.split(/\r?\n/);
+  const names = new Map();
+  const qualities = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (l.startsWith('#EXT-X-MEDIA:')) {
+      const g = (l.match(/GROUP-ID="([^"]+)"/) || [])[1];
+      const n = (l.match(/NAME="([^"]+)"/) || [])[1];
+      if (g && n) names.set(g, n);
+    } else if (l.startsWith('#EXT-X-STREAM-INF:')) {
+      const url = (lines[i + 1] || '').trim();
+      if (!/^https?:\/\//i.test(url)) continue;
+      const g = (l.match(/VIDEO="([^"]+)"/) || [])[1] || '';
+      const h = Number((l.match(/RESOLUTION=\d+x(\d+)/) || [])[1]) || 0;
+      qualities.push({ label: names.get(g) || (h ? `${h}p` : 'Audio'), height: h, videoUrl: url, isHls: true });
+    }
+  }
+  qualities.sort((a, b) => b.height - a.height);
+  if (!qualities.length) throw new Error('No playable Twitch qualities found.');
+
+  return {
+    ok: true,
+    login: u.login,
+    displayName: u.displayName || u.login,
+    avatar: u.profileImageURL || '',
+    title: u.stream.title || `${u.displayName} Live`,
+    game: u.stream.game?.displayName || u.stream.game?.name || '',
+    viewersText: `${fmtCount(u.stream.viewersCount)} watching`,
+    thumbnail: u.stream.previewImageURL || '',
+    isLive: true,
+    qualities
+  };
+}
+
+export async function twitchCheckFollowedLive(logins = []) {
+  const clean = [...new Set((logins || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean))].slice(0, 35);
+  if (!clean.length) return {};
+  try {
+    const fields = clean.map((l, i) => `u${i}: user(login: ${JSON.stringify(l)}) { login displayName profileImageURL(width: 70) stream { id title viewersCount game { displayName name } previewImageURL(width: 440, height: 248) } }`).join('\n');
+    const data = await twitchGql(`query { ${fields} }`);
+    const out = {};
+    clean.forEach((l, i) => {
+      const u = data?.[`u${i}`];
+      if (!u) return;
+      out[l] = {
+        login: u.login,
+        displayName: u.displayName || u.login,
+        avatar: u.profileImageURL || '',
+        isLive: Boolean(u.stream),
+        title: u.stream?.title || '',
+        game: u.stream?.game?.displayName || u.stream?.game?.name || '',
+        viewersText: u.stream ? `${fmtCount(u.stream.viewersCount)} watching` : 'Offline',
+        thumbnail: u.stream?.previewImageURL || ''
+      };
+    });
+    return out;
+  } catch { return {}; }
+}
+
+// Client-side Twitch Ad-Filter helper for hls.js loader
+export function stripTwitchAdLines(m3u8) {
+  const lines = String(m3u8 || '').split(/\r?\n/);
+  const out = [];
+  let inAd = false;
+  let skipNext = false;
+  let stripped = 0;
+  for (const line of lines) {
+    const u = line.toUpperCase();
+    if (u.startsWith('#EXT-X-DATERANGE') && /TWITCH-STITCHED-AD|X-TV-TWITCH-AD|AMAZON-ADSYSTEM|STITCHED-AD/i.test(line)) { stripped++; continue; }
+    if (u.startsWith('#EXT-X-CUE-OUT')) { inAd = true; stripped++; continue; }
+    if (u.startsWith('#EXT-X-CUE-IN')) { inAd = false; continue; }
+    if (u.startsWith('#EXTINF') && (inAd || /stitched|amazon|commercial/i.test(line))) { skipNext = true; stripped++; continue; }
+    if (skipNext) { skipNext = false; if (line && !line.startsWith('#')) continue; }
+    if (inAd && line && !line.startsWith('#')) continue;
+    out.push(line);
+  }
+  return { text: out.join('\n'), stripped };
+}

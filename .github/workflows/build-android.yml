@@ -1,4 +1,4 @@
-name: Build ClearTube Android APK
+name: Build ClearTube APKs (Android + TV)
 
 on:
   push:
@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build-apk:
+    name: Build Android Phone APK
     runs-on: ubuntu-latest
 
     steps:
@@ -34,8 +35,6 @@ jobs:
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
           SDKMGR="$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n1 || true)"
-          echo "Using SDK: $SDK_DIR"
-          echo "Using sdkmanager: $SDKMGR"
           if [ -n "$SDKMGR" ]; then
             yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
             "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
@@ -47,36 +46,108 @@ jobs:
           npm install
           npx cap sync android
 
-      - name: Make Gradle executable & build APK
+      - name: Build Android Phone APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Copy APK to friendly filename
+      - name: Copy Phone APK
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk ClearTube-Android.apk
           ls -lh ClearTube-Android.apk
 
-      - name: Upload APK as Workflow Artifact
+      - name: Upload Phone APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ClearTube-Android-APK
           path: ClearTube-Android.apk
           retention-days: 90
 
-      - name: Publish APK to GitHub Releases
+  build-tv-apk:
+    name: Build Google TV & Firestick APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK (use pre-installed runner SDK)
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMGR="$(command -v sdkmanager || ls "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n1 || true)"
+          if [ -n "$SDKMGR" ]; then
+            yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+            "$SDKMGR" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+          fi
+          echo "sdk.dir=$SDK_DIR" > tv/android/local.properties
+
+      - name: Install dependencies & sync Capacitor TV
+        working-directory: tv
+        run: |
+          npm install
+          npx cap sync android
+
+      - name: Build TV APK
+        working-directory: tv/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Copy TV APK
+        run: |
+          cp tv/android/app/build/outputs/apk/debug/app-debug.apk ClearTube-TV.apk
+          ls -lh ClearTube-TV.apk
+
+      - name: Upload TV APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearTube-TV-APK
+          path: ClearTube-TV.apk
+          retention-days: 90
+
+  publish-release:
+    name: Publish Both APKs to GitHub Releases
+    needs: [build-apk, build-tv-apk]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Phone APK
+        uses: actions/download-artifact@v4
+        with:
+          name: ClearTube-Android-APK
+
+      - name: Download TV APK
+        uses: actions/download-artifact@v4
+        with:
+          name: ClearTube-TV-APK
+
+      - name: Publish Release with Both APKs
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'android-latest' }}
-          name: ClearTube Android APK
+          name: ClearTube APKs (Android Phone + Google TV & Firestick)
           body: |
-            Automated build of **ClearTube Android** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat).
+            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat).
 
-            **How to install on Android:**
-            1. Tap **ClearTube-Android.apk** below to download it on your phone.
-            2. Open the downloaded `.apk` and allow *Install unknown apps* if prompted.
-            3. Launch **ClearTube** — zero sign-in required!
-          files: ClearTube-Android.apk
+            ### Direct Download Links
+            - **Android Phone:** `https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk`
+            - **Google TV & Amazon Firestick (Downloader app):** `https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-TV.apk`
+          files: |
+            ClearTube-Android.apk
+            ClearTube-TV.apk
           draft: false
           prerelease: false

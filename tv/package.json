@@ -1,0 +1,17 @@
+{
+  "name": "cleartube-tv",
+  "version": "1.1.0",
+  "description": "ClearTube TV — Remote-friendly, ad-free YouTube, YouTube Music & Twitch for Google TV and Amazon Firestick.",
+  "private": true,
+  "scripts": {
+    "sync": "npx cap sync android",
+    "open": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.4.3",
+    "@capacitor/core": "7.4.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.4.3"
+  }
+}
