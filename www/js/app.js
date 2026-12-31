@@ -1,6 +1,6 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
-  getRecommendedQueries, ytmSearch, twitchBrowse, twitchSearch, twitchGetStream,
+  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetStream,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 import {
@@ -12,9 +12,17 @@ const STORE_KEY = 'ct_mobile_store_v1';
 const THEMES = ['obsidian', 'midnight', 'violet', 'emerald', 'sunset', 'frost'];
 const YT_CATS = ['All', 'Live', 'Gaming', 'Music', 'Tech', 'Podcasts'];
 const MUSIC_EDITIONS = ['+ slowed reverb', '+ ultimate', '+ sped up', '+ instrumental', '+ remix'];
+const ACCENTS = ['', '#ff4558', '#5b8cff', '#9147ff', '#22c55e', '#f59e0b', '#ec4899', '#06b6d4'];
+const INTEREST_PRESETS = ['Gaming', 'Music', 'Tech', 'Comedy', 'Movies', 'Sports', 'Science', 'Podcasts', 'Vlogs', 'Art', 'Cooking', 'News', 'Anime', 'Cars', 'Fitness'];
 
 const defaultStore = {
   theme: 'obsidian',
+  accent: '',
+  corners: 'rounded',
+  density: 'balanced',
+  cards: 'standard',
+  showHero: true,
+  interests: [],
   ecoMode: false,
   sponsorBlock: true,
   history: [],
@@ -87,8 +95,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.5.0',
-  localVersionCode: 7,
+  localVersion: '1.6.0',
+  localVersionCode: 8,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -112,7 +120,7 @@ async function loadLocalVersion() {
 async function checkForUpdate(silent = true) {
   state.updateChecking = true;
   state.updateStatus = 'Checking GitHub...';
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
   try {
     await loadLocalVersion();
     const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
@@ -125,7 +133,7 @@ async function checkForUpdate(silent = true) {
     if (remoteCode > localCode && remote?.androidUrl) {
       state.updateInfo = { version: state.latestVersion, versionCode: remoteCode, url: remote.androidUrl };
       state.updateStatus = `Update available: v${state.latestVersion}`;
-      toast(`New ClearTube v${state.latestVersion} available! Open Library to install.`);
+      toast(`New ClearTube v${state.latestVersion} available! Open Settings to install.`);
       if (state.tab === 'home') renderHome();
     } else {
       state.updateInfo = null;
@@ -138,7 +146,7 @@ async function checkForUpdate(silent = true) {
   } finally {
     state.updateChecking = false;
   }
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
 }
 
 async function installAvailableUpdate() {
@@ -148,7 +156,7 @@ async function installAvailableUpdate() {
   if (!plugin?.downloadAndInstall) { toast('Install updates from inside the Android APK'); return; }
   state.updatePct = 0;
   state.updateStatus = `Downloading v${info.version}... 0%`;
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
   try {
     const listener = await plugin.addListener?.('updateProgress', (ev) => {
       const pct = Number(ev?.percent);
@@ -182,7 +190,7 @@ async function installAvailableUpdate() {
     state.updateStatus = `Update failed: ${e?.message || e}`;
     toast(state.updateStatus);
   }
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
 }
 
 let hls = null;
@@ -204,8 +212,15 @@ function toast(msg) {
 }
 
 function applyTheme() {
-  document.documentElement.dataset.theme = store.theme || 'obsidian';
-  document.documentElement.dataset.eco = String(Boolean(store.ecoMode));
+  const r = document.documentElement;
+  r.dataset.theme = store.theme || 'obsidian';
+  r.dataset.eco = String(Boolean(store.ecoMode));
+  r.dataset.corners = store.corners || 'rounded';
+  r.dataset.density = store.density || 'balanced';
+  r.dataset.cards = store.cards || 'standard';
+  r.dataset.hero = store.showHero === false ? 'hide' : 'show';
+  if (store.accent) r.style.setProperty('--ct-accent', store.accent);
+  else r.style.removeProperty('--ct-accent');
 }
 
 function destroyMedia() {
@@ -235,6 +250,7 @@ function switchTab(tab, push = true) {
   if (tab === 'music' && !state.musicTracks.length) { renderMusic(); loadMusic('popular music hits', false); }
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
   if (tab === 'library') renderLibrary();
+  if (tab === 'settings') renderSettings();
 }
 
 function goBack() {
@@ -267,15 +283,16 @@ function renderHome() {
   const rec = state.homeRecs;
   const chips = [
     ...YT_CATS.map((c) => `<button type="button" class="m-chip ${!state.homeQuery && state.homeCat === c ? 'active' : ''}" data-cat="${c}">${c === 'All' && rec.personalized ? 'For You' : c}</button>`),
+    `<button type="button" class="m-chip dashed" id="home-shuffle">↻ Shuffle New</button>`,
     ...(rec.basis || []).map((b) => `<button type="button" class="m-chip dashed" data-q="${esc(b)}">${esc(b)}</button>`)
   ].join('');
 
   pane.innerHTML = `
     ${state.homeQuery ? `<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="m-pill-btn" id="home-back">← Back</button><button type="button" class="m-pill-btn" id="home-reset">Home</button></div>` : ''}
     <div class="m-hero">
-      <div class="m-hero-eyebrow">ClearTube Android · Ad-Free</div>
-      <h1>${state.homeQuery ? `Results: "${esc(state.homeQuery)}"` : rec.personalized ? 'Recommended For You' : 'Welcome to ClearTube'}</h1>
-      <p>${rec.personalized ? `Tailored locally from ${esc(rec.basis.join(', '))} — zero tracking, zero ads.` : 'Ad-free YouTube, Music & Twitch in one customizable Android app.'}</p>
+      <div class="m-hero-eyebrow">ClearTube Discovery · Randomized For You</div>
+      <h1>${state.homeQuery ? `Results: "${esc(state.homeQuery)}"` : rec.personalized ? 'Fresh For You' : 'Discover New Videos'}</h1>
+      <p>${rec.discoveryTopic ? `Blending your taste${rec.basis?.length ? ` (${esc(rec.basis.slice(0, 2).join(', '))})` : ''} + new discovery: ${esc(rec.discoveryTopic)}` : 'Ad-free YouTube, Music & Twitch in one customizable Android app.'}</p>
       ${state.updateInfo ? `<button type="button" class="m-pill-btn primary" id="home-upd-btn" style="margin-top:10px">⬇ Update to v${esc(state.updateInfo.version)} available</button>` : ''}
     </div>
     <div class="m-chips">${chips}</div>
@@ -298,7 +315,8 @@ function renderHome() {
   hideBrokenImgs(pane);
   pane.querySelector('#home-back')?.addEventListener('click', goBack);
   pane.querySelector('#home-reset')?.addEventListener('click', goHome);
-  pane.querySelector('#home-upd-btn')?.addEventListener('click', () => switchTab('library'));
+  pane.querySelector('#home-upd-btn')?.addEventListener('click', () => switchTab('settings'));
+  pane.querySelector('#home-shuffle')?.addEventListener('click', () => loadHome('All'));
   pane.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => loadHome(b.dataset.cat)));
   pane.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => searchHome(b.dataset.q)));
   pane.querySelectorAll('[data-open-ch]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); openChannelPage(el.dataset.openCh); }));
@@ -312,11 +330,17 @@ async function loadHome(cat = 'All') {
   state.homeCat = cat;
   state.homeQuery = '';
   state.homeLoading = true;
-  state.homeRecs = getRecommendedQueries(store);
   renderHome();
   try {
-    const q = cat === 'All' ? state.homeRecs.queries[0] : cat === 'Live' ? 'live stream now' : `${cat} videos`;
-    state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+    if (cat === 'All') {
+      const r = await fetchForYouFeed(store);
+      state.homeRecs = r.rec;
+      state.homeVideos = r.videos;
+    } else {
+      state.homeRecs = getRecommendedQueries(store);
+      const q = cat === 'Live' ? 'live stream now' : `${cat} videos`;
+      state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+    }
   } catch (e) {
     toast(`Couldn't load feed: ${e.message}`);
   } finally {
@@ -1263,43 +1287,15 @@ function renderWatch() {
   if (isTw) connectTwitchChat(s.login);
 }
 
-// ---------------- LIBRARY & CUSTOMIZATION ----------------
+// ---------------- LIBRARY (SUBS, TWITCH, WATCH LATER & HISTORY) ----------------
 function renderLibrary() {
   const pane = document.getElementById('pane-library');
   pane.innerHTML = `
     <div class="m-hero">
       <div class="m-hero-eyebrow">ClearTube Android · Local Account</div>
-      <h1>Your Library &amp; Studio</h1>
-      <p>100% private on your phone — zero Google login required.</p>
-    </div>
-    <div class="m-sec-head"><span>Themes</span></div>
-    <div class="m-theme-grid">${THEMES.map((t) => `<button type="button" class="m-theme-btn ${store.theme === t ? 'active' : ''}" data-th="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
-    <div class="m-update-card ${state.updateInfo ? 'has-update' : ''}">
-      <div class="m-upd-row">
-        <div>
-          <div class="m-upd-ver">ClearTube v${esc(state.localVersion)} <span class="m-card-meta">(build ${state.localVersionCode})</span></div>
-          <div class="m-upd-meta" id="lib-upd-status">${esc(state.updateStatus || (state.latestVersion ? `Latest: v${state.latestVersion}` : 'Tap Check for Updates to check GitHub Releases'))}${state.updateCheckedAt ? ` · Checked ${esc(state.updateCheckedAt)}` : ''}</div>
-        </div>
-        <span class="m-upd-badge ${state.updateInfo ? 'new' : state.latestVersion ? 'ok' : ''}">${state.updateChecking ? 'Checking...' : state.updateInfo ? `v${esc(state.updateInfo.version)} Available` : state.latestVersion ? 'Up to date ✓' : 'Installed'}</span>
-      </div>
-      ${state.updatePct >= 0 ? `<div class="m-upd-bar"><div id="lib-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
-      <div class="m-upd-actions">
-        <button type="button" class="m-pill-btn" id="lib-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
-        ${state.updateInfo ? `<button type="button" class="m-pill-btn primary" id="lib-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
-      </div>
-    </div>
-    <div class="m-sec-head">
-      <span>Ad-Blocker Rules (${esc(getAdblockRulesVersion())})</span>
-      <button type="button" class="m-pill-btn" id="lib-adblock-sync">Sync Rules</button>
-    </div>
-    <div class="m-sec-head">
-      <span>Data Saver / Eco Mode</span>
-      <button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">${store.ecoMode ? 'ON' : 'OFF'}</button>
-    </div>
-    <div class="m-card-meta" style="margin:-4px 0 10px">Caps quality to 480p, cuts HLS RAM buffer to 20 MB, pauses blur &amp; background chat to save battery/data.</div>
-    <div class="m-sec-head">
-      <span>SponsorBlock Auto-Skip</span>
-      <button type="button" class="m-pill-btn ${store.sponsorBlock ? 'primary' : ''}" id="lib-sb">${store.sponsorBlock ? 'ON' : 'OFF'}</button>
+      <h1>Your Library</h1>
+      <p>Your subscriptions, followed streamers, watch later &amp; history — 100% private.</p>
+      <button type="button" class="m-pill-btn primary" id="lib-open-set" style="margin-top:10px">⚙ Open Settings, Theme &amp; Layout</button>
     </div>
     <div class="m-sec-head"><span>YouTube Subscriptions (${(store.subscriptions || []).length})</span><button type="button" class="m-pill-btn" id="lib-load-feed">Load Feed</button></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
@@ -1319,16 +1315,7 @@ function renderLibrary() {
     <div class="m-sec-head"><span>Watch History (${store.history.length})</span><button type="button" class="m-pill-btn" id="lib-clear-hist">Clear</button></div>
     <div class="m-grid">${store.history.slice(0, 12).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>
   `;
-  pane.querySelectorAll('[data-th]').forEach((b) => b.addEventListener('click', () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.dataset.th}`); }));
-  pane.querySelector('#lib-check-upd')?.addEventListener('click', () => checkForUpdate(false));
-  pane.querySelector('#lib-install-upd')?.addEventListener('click', installAvailableUpdate);
-  pane.querySelector('#lib-adblock-sync')?.addEventListener('click', async () => {
-    const r = await syncAdblockRules();
-    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
-    renderLibrary();
-  });
-  pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Data Saver / Eco ON' : 'Balanced Mode ON'); });
-  pane.querySelector('#lib-sb')?.addEventListener('click', () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); });
+  pane.querySelector('#lib-open-set')?.addEventListener('click', () => switchTab('settings'));
   pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
   pane.querySelector('#lib-imp-subs')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
@@ -1367,6 +1354,119 @@ function renderLibrary() {
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
 }
 
+// ---------------- SETTINGS (THEME, LAYOUT, DISCOVERY & UPDATES) ----------------
+function renderSettings() {
+  const pane = document.getElementById('pane-settings');
+  if (!pane) return;
+  const interests = store.interests || [];
+  const allTopics = [...new Set([...INTEREST_PRESETS, ...interests])];
+  pane.innerHTML = `
+    <div class="m-hero">
+      <div class="m-hero-eyebrow">Settings · Customization Studio</div>
+      <h1>Theme, Layout &amp; Discovery</h1>
+      <p>Personalize how ClearTube looks and tune what new videos show up on For You.</p>
+    </div>
+
+    <div class="m-set-card">
+      <div class="m-set-title">Theme Preset</div>
+      <div class="m-theme-grid">${THEMES.map((t) => `<button type="button" class="m-theme-btn ${store.theme === t ? 'active' : ''}" data-th="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
+      <div class="m-set-title" style="margin-top:4px">Accent Color</div>
+      <div class="m-swatches">
+        ${ACCENTS.map((c) => `<button type="button" class="m-swatch ${(store.accent || '') === c ? 'active' : ''}" data-ac="${c}" style="background:${c || 'linear-gradient(135deg,#ff4558,#6366f1)'}" title="${c || 'Theme Default'}"></button>`).join('')}
+      </div>
+      <div class="m-set-title" style="margin-top:4px">Corner Style</div>
+      <div class="m-chips" style="padding:0">
+        ${['sharp', 'rounded', 'soft'].map((x) => `<button type="button" class="m-chip ${(store.corners || 'rounded') === x ? 'active' : ''}" data-co="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}
+      </div>
+    </div>
+
+    <div class="m-set-card">
+      <div class="m-set-title">Layout</div>
+      <div class="m-set-sub">Grid Density</div>
+      <div class="m-chips" style="padding:0">
+        ${['cozy', 'balanced', 'compact'].map((x) => `<button type="button" class="m-chip ${(store.density || 'balanced') === x ? 'active' : ''}" data-dn="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}
+      </div>
+      <div class="m-set-sub" style="margin-top:2px">Card Style</div>
+      <div class="m-chips" style="padding:0">
+        <button type="button" class="m-chip ${(store.cards || 'standard') === 'standard' ? 'active' : ''}" data-cd="standard">Standard</button>
+        <button type="button" class="m-chip ${store.cards === 'minimal' ? 'active' : ''}" data-cd="minimal">Minimal</button>
+      </div>
+      <div class="m-sec-head" style="margin:2px 0 0">
+        <span>Show Home Banner</span>
+        <button type="button" class="m-pill-btn ${store.showHero !== false ? 'primary' : ''}" id="set-hero">${store.showHero !== false ? 'ON' : 'OFF'}</button>
+      </div>
+    </div>
+
+    <div class="m-set-card">
+      <div class="m-set-title">For You Preferences (${interests.length})</div>
+      <div class="m-set-sub">Pick topics you like — Home randomly mixes these, your watch/search history &amp; fresh new discoveries!</div>
+      <div class="m-chips" style="padding:0">
+        ${allTopics.map((t) => `<button type="button" class="m-chip ${interests.includes(t) ? 'active' : ''}" data-int="${esc(t)}">${esc(t)}</button>`).join('')}
+      </div>
+      <form class="m-search-form" id="set-int-form" style="height:36px">
+        <input type="text" id="set-int-inp" placeholder="Add custom topic (e.g. woodworking)...">
+        <button type="submit" class="m-pill-btn primary" style="height:26px">Add</button>
+      </form>
+      <button type="button" class="m-pill-btn primary" id="set-shuffle-go">↻ Generate Fresh For You Feed</button>
+    </div>
+
+    <div class="m-update-card ${state.updateInfo ? 'has-update' : ''}">
+      <div class="m-upd-row">
+        <div>
+          <div class="m-upd-ver">ClearTube v${esc(state.localVersion)} <span class="m-card-meta">(build ${state.localVersionCode})</span></div>
+          <div class="m-upd-meta" id="lib-upd-status">${esc(state.updateStatus || (state.latestVersion ? `Latest: v${state.latestVersion}` : 'Tap Check for Updates to check GitHub Releases'))}${state.updateCheckedAt ? ` · Checked ${esc(state.updateCheckedAt)}` : ''}</div>
+        </div>
+        <span class="m-upd-badge ${state.updateInfo ? 'new' : state.latestVersion ? 'ok' : ''}">${state.updateChecking ? 'Checking...' : state.updateInfo ? `v${esc(state.updateInfo.version)} Available` : state.latestVersion ? 'Up to date ✓' : 'Installed'}</span>
+      </div>
+      ${state.updatePct >= 0 ? `<div class="m-upd-bar"><div id="lib-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
+      <div class="m-upd-actions">
+        <button type="button" class="m-pill-btn" id="lib-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
+        ${state.updateInfo ? `<button type="button" class="m-pill-btn primary" id="lib-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
+      </div>
+    </div>
+
+    <div class="m-set-card">
+      <div class="m-set-title">Engine &amp; Privacy</div>
+      <div class="m-sec-head" style="margin:0"><span>Ad-Blocker Rules (${esc(getAdblockRulesVersion())})</span><button type="button" class="m-pill-btn" id="lib-adblock-sync">Sync Rules</button></div>
+      <div class="m-sec-head" style="margin:0"><span>Data Saver / Eco Mode</span><button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">${store.ecoMode ? 'ON' : 'OFF'}</button></div>
+      <div class="m-sec-head" style="margin:0"><span>SponsorBlock Auto-Skip</span><button type="button" class="m-pill-btn ${store.sponsorBlock ? 'primary' : ''}" id="lib-sb">${store.sponsorBlock ? 'ON' : 'OFF'}</button></div>
+      <button type="button" class="m-pill-btn" id="set-reset-layout">Reset Theme &amp; Layout</button>
+    </div>
+  `;
+  pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; store.accent = ''; saveStore(); applyTheme(); renderSettings(); toast(`Theme: ${b.dataset.th}`); });
+  pane.querySelectorAll('[data-ac]').forEach((b) => b.onclick = () => { store.accent = b.dataset.ac; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-co]').forEach((b) => b.onclick = () => { store.corners = b.dataset.co; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => { store.density = b.dataset.dn; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-cd]').forEach((b) => b.onclick = () => { store.cards = b.dataset.cd; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelector('#set-hero')?.addEventListener('click', () => { store.showHero = store.showHero === false; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-int]').forEach((b) => b.onclick = () => {
+    const t = b.dataset.int;
+    store.interests = interests.includes(t) ? interests.filter((x) => x !== t) : [...interests, t];
+    saveStore(); renderSettings();
+  });
+  pane.querySelector('#set-int-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = pane.querySelector('#set-int-inp')?.value?.trim();
+    if (!t) return;
+    if (!interests.includes(t)) { store.interests = [...interests, t]; saveStore(); }
+    toast(`Added "${t}" to For You!`); renderSettings();
+  });
+  pane.querySelector('#set-shuffle-go')?.addEventListener('click', () => { switchTab('home'); loadHome('All'); });
+  pane.querySelector('#lib-check-upd')?.addEventListener('click', () => checkForUpdate(false));
+  pane.querySelector('#lib-install-upd')?.addEventListener('click', installAvailableUpdate);
+  pane.querySelector('#lib-adblock-sync')?.addEventListener('click', async () => {
+    const r = await syncAdblockRules();
+    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
+    renderSettings();
+  });
+  pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Eco Mode ON' : 'Balanced Mode ON'); });
+  pane.querySelector('#lib-sb')?.addEventListener('click', () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); });
+  pane.querySelector('#set-reset-layout')?.addEventListener('click', () => {
+    store.theme = 'obsidian'; store.accent = ''; store.corners = 'rounded'; store.density = 'balanced'; store.cards = 'standard'; store.showHero = true;
+    saveStore(); applyTheme(); renderSettings(); toast('Layout reset to default');
+  });
+}
+
 // ---------------- INIT ----------------
 function init() {
   applyTheme();
@@ -1376,7 +1476,7 @@ function init() {
 
   document.getElementById('btn-top-back').onclick = goBack;
   document.getElementById('btn-top-home').onclick = goHome;
-  document.getElementById('btn-top-theme').onclick = () => switchTab('library');
+  document.getElementById('btn-top-theme').onclick = () => switchTab('settings');
   document.querySelectorAll('.m-nav-btn').forEach((b) => b.addEventListener('click', () => b.dataset.tab === 'home' ? goHome() : switchTab(b.dataset.tab)));
 
   const sInput = document.getElementById('m-search-input');

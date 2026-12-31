@@ -1,6 +1,6 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
-  getRecommendedQueries, ytmSearch, twitchBrowse, twitchGetStream,
+  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchGetStream,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 import {
@@ -21,6 +21,8 @@ const THEMES = [
 const YT_CATS = ['All', 'Live', 'Gaming', 'Music', 'Tech', 'Podcasts'];
 const QUICK_SEARCHES = ['Markiplier', 'Linus Tech Tips', 'Lofi Girl live', 'Movie Trailers', 'Gaming news', 'Slowed reverb'];
 const MUSIC_EDITIONS = ['slowed reverb', 'ultimate version', 'sped up', 'instrumental', 'remix'];
+const ACCENTS = ['', '#ff4558', '#5b8cff', '#9147ff', '#22c55e', '#f59e0b', '#ec4899', '#06b6d4'];
+const INTEREST_PRESETS = ['Gaming', 'Music', 'Tech', 'Comedy', 'Movies', 'Sports', 'Science', 'Podcasts', 'Vlogs', 'Art', 'Cooking', 'News', 'Anime', 'Cars', 'Fitness'];
 
 const ICONS = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19 7 5"/></svg>',
@@ -37,7 +39,8 @@ const ICONS = {
 const SB_COLORS = { sponsor: '#22c55e', selfpromo: '#f59e0b', intro: '#06b6d4', outro: '#a855f7' };
 
 const defaultStore = {
-  theme: 'obsidian', ecoMode: false, sponsorBlock: true, showChat: true,
+  theme: 'obsidian', accent: '', corners: 'rounded', density: 'balanced', cards: 'standard', showHero: true, interests: [],
+  ecoMode: false, sponsorBlock: true, showChat: true,
   history: [], searchHistory: [], watchLater: [],
   subscriptions: [], musicPlaylists: [],
   likedSongs: [], musicHistory: [], twitchFollows: []
@@ -64,7 +67,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.3.0', localVersionCode: 6, latestVersion: '',
+  localVersion: '1.4.0', localVersionCode: 7, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -84,7 +87,7 @@ async function loadLocalVersion() {
 async function checkForUpdate(silent = true) {
   state.updateChecking = true;
   state.updateStatus = 'Checking GitHub...';
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
   try {
     await loadLocalVersion();
     const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
@@ -97,7 +100,7 @@ async function checkForUpdate(silent = true) {
     if (remoteCode > localCode && remote?.googleTvUrl) {
       state.updateInfo = { version: state.latestVersion, versionCode: remoteCode, url: remote.googleTvUrl, notes: remote.notes || '' };
       state.updateStatus = `Update available: v${state.latestVersion}`;
-      toast(`New ClearTube TV v${state.latestVersion} available! Open Library to install.`);
+      toast(`New ClearTube TV v${state.latestVersion} available! Open Settings to install.`);
       if (state.tab === 'home') renderHome();
     } else {
       state.updateInfo = null;
@@ -110,7 +113,7 @@ async function checkForUpdate(silent = true) {
   } finally {
     state.updateChecking = false;
   }
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
 }
 
 async function installAvailableUpdate() {
@@ -123,7 +126,7 @@ async function installAvailableUpdate() {
   }
   state.updatePct = 0;
   state.updateStatus = `Downloading v${info.version}... 0%`;
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
   try {
     const listener = await plugin.addListener?.('updateProgress', (ev) => {
       const pct = Number(ev?.percent);
@@ -157,7 +160,7 @@ async function installAvailableUpdate() {
     state.updateStatus = `Update failed: ${e?.message || e}`;
     toast(state.updateStatus);
   }
-  if (state.tab === 'library') renderLibrary();
+  if (state.tab === 'settings') renderSettings();
 }
 
 let hls = null, chatWs = null, hudTimer = null, toastTimer = null, lastFocused = null, sbSegs = [], sbSkipped = new Set(), twObs = null;
@@ -171,8 +174,15 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
 }
 function applyTheme() {
-  document.documentElement.dataset.theme = store.theme || 'obsidian';
-  document.documentElement.dataset.eco = String(Boolean(store.ecoMode));
+  const r = document.documentElement;
+  r.dataset.theme = store.theme || 'obsidian';
+  r.dataset.eco = String(Boolean(store.ecoMode));
+  r.dataset.corners = store.corners || 'rounded';
+  r.dataset.density = store.density || 'balanced';
+  r.dataset.cards = store.cards || 'standard';
+  r.dataset.hero = store.showHero === false ? 'hide' : 'show';
+  if (store.accent) r.style.setProperty('--ct-accent', store.accent);
+  else r.style.removeProperty('--ct-accent');
 }
 function hideBrokenImgs(root) {
   root.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true }));
@@ -248,6 +258,7 @@ function switchTab(tab, focusContent = false, push = true) {
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
   if (tab === 'search') renderSearch();
   if (tab === 'library') renderLibrary();
+  if (tab === 'settings') renderSettings();
 
   const pill = document.getElementById('tv-music-pill');
   if (pill) pill.style.display = state.musicCur && tab !== 'music' && !state.watchOpen ? 'flex' : 'none';
@@ -298,33 +309,41 @@ function renderHome() {
   pane.innerHTML = `
     <section class="hero-banner">
       <div>
-        <div class="hero-eyebrow">ClearTube TV · Ad-Free · Google TV &amp; Firestick</div>
-        <h1>${rec.personalized ? 'Recommended For You' : 'Welcome to ClearTube'}</h1>
-        <p>${rec.personalized ? `Tailored locally from ${esc(rec.basis.join(', '))} — zero tracking, zero ads.` : 'Same sleek ClearTube experience on your big screen — D-Pad remote ready.'}</p>
+        <div class="hero-eyebrow">ClearTube TV Discovery · Randomized For You</div>
+        <h1>${rec.personalized ? 'Fresh For You' : 'Discover New Videos'}</h1>
+        <p>${rec.discoveryTopic ? `Blending your taste${rec.basis?.length ? ` (${esc(rec.basis.slice(0, 2).join(', '))})` : ''} + new discovery: ${esc(rec.discoveryTopic)}` : 'Same sleek ClearTube experience on your big screen — D-Pad remote ready.'}</p>
       </div>
       <span class="remote-pill">D-Pad Move · OK Play · Back Exit</span>
     </section>
     ${state.updateInfo ? `<div class="chips-row"><button type="button" class="chip primary tv-focusable" id="tv-home-upd">⬇ Update ClearTube TV to v${esc(state.updateInfo.version)} available — Open Updater</button></div>` : ''}
     <div class="chips-row">
       ${YT_CATS.map((c) => `<button type="button" class="chip tv-focusable ${state.homeCat === c ? 'active' : ''}" data-cat="${c}">${c === 'All' && rec.personalized ? 'For You' : c}</button>`).join('')}
+      <button type="button" class="chip dashed tv-focusable" id="tv-home-shuffle">↻ Shuffle New</button>
       ${(rec.basis || []).map((b) => `<button type="button" class="chip dashed tv-focusable" data-hq="${esc(b)}">${esc(b)}</button>`).join('')}
     </div>
-    ${state.homeVideos.length ? `<div class="video-grid">${state.homeVideos.map(ytCardHtml).join('')}</div>` : `<div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free videos...</div>`}
+    ${state.homeVideos.length ? `<div class="video-grid">${state.homeVideos.map(ytCardHtml).join('')}</div>` : `<div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free discovery feed...</div>`}
   `;
   bindYtCards(pane);
-  pane.querySelector('#tv-home-upd')?.addEventListener('click', () => switchTab('library', true));
+  pane.querySelector('#tv-home-upd')?.addEventListener('click', () => switchTab('settings', true));
+  pane.querySelector('#tv-home-shuffle')?.addEventListener('click', () => loadHome('All'));
   pane.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => loadHome(b.dataset.cat));
   pane.querySelectorAll('[data-hq]').forEach((b) => b.onclick = () => { switchTab('search'); runTvSearch(b.dataset.hq); });
 }
 
 async function loadHome(cat = 'All') {
   state.homeCat = cat;
-  state.homeRecs = getRecommendedQueries(store);
   state.homeVideos = [];
   renderHome();
   try {
-    const q = cat === 'All' ? state.homeRecs.queries[0] : cat === 'Live' ? 'live stream now' : `${cat} videos`;
-    state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+    if (cat === 'All') {
+      const r = await fetchForYouFeed(store);
+      state.homeRecs = r.rec;
+      state.homeVideos = r.videos;
+    } else {
+      state.homeRecs = getRecommendedQueries(store);
+      const q = cat === 'Live' ? 'live stream now' : `${cat} videos`;
+      state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+    }
   } catch (e) { toast(`Feed error: ${e.message}`); }
   renderHome();
   if (state.tab === 'home' && !state.watchOpen) setTimeout(() => focusFirst(document.querySelector('#pane-home .video-grid') || document.getElementById('pane-home')), 40);
@@ -1042,41 +1061,19 @@ function renderWatch() {
   bumpHud(video);
 }
 
-// ---------------- LIBRARY & CUSTOMIZATION STUDIO ----------------
+// ---------------- LIBRARY (SUBSCRIPTIONS & HISTORY) ----------------
 function renderLibrary() {
   const pane = document.getElementById('pane-library');
   pane.innerHTML = `
     <section class="hero-banner">
       <div>
-        <div class="hero-eyebrow">Customization Studio · Local Mode</div>
-        <h1>Themes &amp; Firestick Settings</h1>
-        <p>All 6 exact ClearTube Desktop themes + Low-RAM Eco Mode for older Firesticks.</p>
+        <div class="hero-eyebrow">Your Library · Local Mode</div>
+        <h1>Subscriptions &amp; History</h1>
+        <p>Import your YouTube subs/history or browse creators — 100% private.</p>
       </div>
+      <button type="button" class="chip primary tv-focusable" id="tvl-open-set">⚙ Settings &amp; Themes</button>
     </section>
-    <div class="tv-sec-title" style="margin-top:0">Theme Preset</div>
-    <div class="chips-row">${THEMES.map((t) => `<button type="button" class="chip tv-focusable ${store.theme === t.id ? 'active' : ''}" data-th="${t.id}">${t.name}</button>`).join('')}</div>
-    <div class="tv-sec-title">App Updates &amp; Version</div>
-    <div class="tv-update-card ${state.updateInfo ? 'has-update' : ''}">
-      <div class="tv-upd-row">
-        <div>
-          <div class="tv-upd-ver">ClearTube TV v${esc(state.localVersion)} <span style="color:var(--ct-text-dim);font-size:0.85rem">(build ${state.localVersionCode})</span></div>
-          <div class="tv-upd-meta" id="tvl-upd-status">${esc(state.updateStatus || (state.latestVersion ? `Latest: v${state.latestVersion}` : 'Press Check for Updates to check GitHub Releases'))}${state.updateCheckedAt ? ` · Checked ${esc(state.updateCheckedAt)}` : ''}</div>
-        </div>
-        <span class="tv-upd-badge ${state.updateInfo ? 'new' : state.latestVersion ? 'ok' : ''}">${state.updateChecking ? 'Checking...' : state.updateInfo ? `v${esc(state.updateInfo.version)} Available` : state.latestVersion ? 'Up to date ✓' : 'Installed'}</span>
-      </div>
-      ${state.updatePct >= 0 ? `<div class="tv-upd-bar"><div id="tvl-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
-      <div class="chips-row" style="margin-bottom:0">
-        <button type="button" class="chip tv-focusable" id="tvl-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
-        ${state.updateInfo ? `<button type="button" class="chip primary tv-focusable" id="tvl-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
-      </div>
-    </div>
-    <div class="tv-sec-title">Engine &amp; Performance</div>
-    <div class="chips-row">
-      <button type="button" class="chip tv-focusable" id="tvl-adblock">Adblock Rules: ${esc(getAdblockRulesVersion())}</button>
-      <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
-      <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
-    </div>
-    <div class="tv-sec-title">YouTube Subscriptions (${(store.subscriptions || []).length})</div>
+    <div class="tv-sec-title" style="margin-top:0">YouTube Subscriptions (${(store.subscriptions || []).length})</div>
     <div class="chips-row">
       <button type="button" class="chip primary tv-focusable" id="tvl-load-feed">Load Subs Feed</button>
       <label class="tv-file-label tv-focusable" tabindex="0">Import Subs (.csv)<input type="file" id="tvl-imp-subs" accept=".csv,.txt"></label>
@@ -1090,16 +1087,7 @@ function renderLibrary() {
     ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="tv-sec-title">Latest From Subscriptions</div><div class="video-grid">${state.subsFeed.slice(0, 12).map(ytCardHtml).join('')}</div>` : ''}
     ${store.history.length ? `<div class="tv-sec-title">Watch History (${store.history.length})</div><div class="video-grid">${store.history.slice(0, 8).map(ytCardHtml).join('')}</div>` : ''}
   `;
-  pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.textContent}`); });
-  pane.querySelector('#tvl-check-upd')?.addEventListener('click', () => checkForUpdate(false));
-  pane.querySelector('#tvl-install-upd')?.addEventListener('click', installAvailableUpdate);
-  pane.querySelector('#tvl-adblock').onclick = async () => {
-    const r = await syncAdblockRules();
-    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
-    renderLibrary();
-  };
-  pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Firestick Eco Mode ON (16 MB buffer)' : 'Balanced Mode ON (60fps zero-blur)'); };
-  pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); };
+  pane.querySelector('#tvl-open-set')?.addEventListener('click', () => switchTab('settings', true));
   pane.querySelector('#tvl-imp-subs')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const imported = parseTakeoutSubsCsv(await f.text());
@@ -1134,6 +1122,124 @@ function renderLibrary() {
   });
   pane.querySelectorAll('[data-lib-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.libCh, 'videos'));
   bindYtCards(pane);
+}
+
+// ---------------- SETTINGS (THEME, LAYOUT, DISCOVERY & UPDATES) ----------------
+function renderSettings() {
+  const pane = document.getElementById('pane-settings');
+  if (!pane) return;
+  const interests = store.interests || [];
+  const allTopics = [...new Set([...INTEREST_PRESETS, ...interests])];
+  pane.innerHTML = `
+    <section class="hero-banner">
+      <div>
+        <div class="hero-eyebrow">Settings · Customization Studio</div>
+        <h1>Theme, Layout &amp; Discovery</h1>
+        <p>Customize ClearTube TV's look, layout density, and what new videos show up on For You.</p>
+      </div>
+    </section>
+
+    <div class="tv-set-card">
+      <div class="tv-set-title">Theme Preset</div>
+      <div class="chips-row" style="margin-bottom:4px">${THEMES.map((t) => `<button type="button" class="chip tv-focusable ${store.theme === t.id ? 'active' : ''}" data-th="${t.id}">${t.name}</button>`).join('')}</div>
+      <div class="tv-set-title">Accent Color</div>
+      <div class="tv-swatches">
+        ${ACCENTS.map((c) => `<button type="button" class="tv-swatch tv-focusable ${(store.accent || '') === c ? 'active' : ''}" data-ac="${c}" style="background:${c || 'linear-gradient(135deg,#ff4558,#6366f1)'}" title="${c || 'Theme Default'}"></button>`).join('')}
+      </div>
+      <div class="tv-set-title">Corner Style</div>
+      <div class="chips-row" style="margin-bottom:0">
+        ${['sharp', 'rounded', 'soft'].map((x) => `<button type="button" class="chip tv-focusable ${(store.corners || 'rounded') === x ? 'active' : ''}" data-co="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}
+      </div>
+    </div>
+
+    <div class="tv-set-card">
+      <div class="tv-set-title">Layout</div>
+      <div class="tv-set-sub">Grid Density (Home &amp; Search)</div>
+      <div class="chips-row" style="margin-bottom:4px">
+        <button type="button" class="chip tv-focusable ${store.density === 'cozy' ? 'active' : ''}" data-dn="cozy">Cozy (2 cols)</button>
+        <button type="button" class="chip tv-focusable ${(store.density || 'balanced') === 'balanced' ? 'active' : ''}" data-dn="balanced">Balanced (3 cols)</button>
+        <button type="button" class="chip tv-focusable ${store.density === 'compact' ? 'active' : ''}" data-dn="compact">Compact (4 cols)</button>
+      </div>
+      <div class="tv-set-sub">Card Style &amp; Banner</div>
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip tv-focusable ${(store.cards || 'standard') === 'standard' ? 'active' : ''}" data-cd="standard">Standard Cards</button>
+        <button type="button" class="chip tv-focusable ${store.cards === 'minimal' ? 'active' : ''}" data-cd="minimal">Minimal Cards</button>
+        <button type="button" class="chip tv-focusable ${store.showHero !== false ? 'primary' : ''}" id="tvs-hero">Home Banner: ${store.showHero !== false ? 'ON' : 'OFF'}</button>
+      </div>
+    </div>
+
+    <div class="tv-set-card">
+      <div class="tv-set-title">For You Preferences (${interests.length})</div>
+      <div class="tv-set-sub">Home randomly blends these topics, your watch/search history &amp; fresh discoveries outside your subscriptions!</div>
+      <div class="chips-row" style="margin-bottom:4px">
+        ${allTopics.map((t) => `<button type="button" class="chip tv-focusable ${interests.includes(t) ? 'active' : ''}" data-int="${esc(t)}">${esc(t)}</button>`).join('')}
+      </div>
+      <form class="tv-search-row" id="tvs-int-form" style="margin-bottom:4px">
+        <input type="text" class="tv-input tv-focusable" id="tvs-int-inp" placeholder="Add custom topic (e.g. woodworking)...">
+        <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Add Topic</button>
+      </form>
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip primary tv-focusable" id="tvs-shuffle-go">↻ Generate Fresh For You Feed</button>
+      </div>
+    </div>
+
+    <div class="tv-update-card ${state.updateInfo ? 'has-update' : ''}">
+      <div class="tv-upd-row">
+        <div>
+          <div class="tv-upd-ver">ClearTube TV v${esc(state.localVersion)} <span style="color:var(--ct-text-dim);font-size:0.85rem">(build ${state.localVersionCode})</span></div>
+          <div class="tv-upd-meta" id="tvl-upd-status">${esc(state.updateStatus || (state.latestVersion ? `Latest: v${state.latestVersion}` : 'Press Check for Updates to check GitHub Releases'))}${state.updateCheckedAt ? ` · Checked ${esc(state.updateCheckedAt)}` : ''}</div>
+        </div>
+        <span class="tv-upd-badge ${state.updateInfo ? 'new' : state.latestVersion ? 'ok' : ''}">${state.updateChecking ? 'Checking...' : state.updateInfo ? `v${esc(state.updateInfo.version)} Available` : state.latestVersion ? 'Up to date ✓' : 'Installed'}</span>
+      </div>
+      ${state.updatePct >= 0 ? `<div class="tv-upd-bar"><div id="tvl-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip tv-focusable" id="tvl-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
+        ${state.updateInfo ? `<button type="button" class="chip primary tv-focusable" id="tvl-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
+      </div>
+    </div>
+
+    <div class="tv-set-card">
+      <div class="tv-set-title">Engine &amp; Performance</div>
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip tv-focusable" id="tvl-adblock">Adblock Rules: ${esc(getAdblockRulesVersion())}</button>
+        <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
+        <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
+        <button type="button" class="chip tv-focusable" id="tvs-reset-layout">Reset Theme &amp; Layout</button>
+      </div>
+    </div>
+  `;
+  pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; store.accent = ''; saveStore(); applyTheme(); renderSettings(); toast(`Theme: ${b.textContent}`); });
+  pane.querySelectorAll('[data-ac]').forEach((b) => b.onclick = () => { store.accent = b.dataset.ac; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-co]').forEach((b) => b.onclick = () => { store.corners = b.dataset.co; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => { store.density = b.dataset.dn; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-cd]').forEach((b) => b.onclick = () => { store.cards = b.dataset.cd; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelector('#tvs-hero')?.addEventListener('click', () => { store.showHero = store.showHero === false; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelectorAll('[data-int]').forEach((b) => b.onclick = () => {
+    const t = b.dataset.int;
+    store.interests = interests.includes(t) ? interests.filter((x) => x !== t) : [...interests, t];
+    saveStore(); renderSettings();
+  });
+  pane.querySelector('#tvs-int-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = pane.querySelector('#tvs-int-inp')?.value?.trim();
+    if (!t) return;
+    if (!interests.includes(t)) { store.interests = [...interests, t]; saveStore(); }
+    toast(`Added "${t}" to For You!`); renderSettings();
+  });
+  pane.querySelector('#tvs-shuffle-go')?.addEventListener('click', () => { switchTab('home', true); loadHome('All'); });
+  pane.querySelector('#tvl-check-upd')?.addEventListener('click', () => checkForUpdate(false));
+  pane.querySelector('#tvl-install-upd')?.addEventListener('click', installAvailableUpdate);
+  pane.querySelector('#tvl-adblock').onclick = async () => {
+    const r = await syncAdblockRules();
+    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
+    renderSettings();
+  };
+  pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Firestick Eco Mode ON' : 'Balanced Mode ON'); };
+  pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); };
+  pane.querySelector('#tvs-reset-layout')?.addEventListener('click', () => {
+    store.theme = 'obsidian'; store.accent = ''; store.corners = 'rounded'; store.density = 'balanced'; store.cards = 'standard'; store.showHero = true;
+    saveStore(); applyTheme(); renderSettings(); toast('Layout reset to default');
+  });
 }
 
 // ---------------- INIT ----------------

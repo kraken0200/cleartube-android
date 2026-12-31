@@ -193,21 +193,126 @@ export async function ytSuggest(query) {
   } catch { return []; }
 }
 
-// ---------------- Local Taste Recommender ----------------
+// ---------------- Local Randomized Discovery Recommender ----------------
+const DISCOVERY_POOL = [
+  'documentary short film', 'science experiments explained', 'indie games worth playing',
+  'tech gadgets review', 'street food cooking', 'funny moments compilation',
+  'amazing nature wildlife', 'car build restoration', 'space discovery news',
+  'music production beat making', 'sports highlights', 'history mysteries explained',
+  'diy woodworking build', 'movie breakdown analysis', 'architecture house tour',
+  'animation short film', 'stand up comedy clips', 'retro gaming nostalgia',
+  'cinematic photography tips', 'unsolved mysteries documentary'
+];
+const DISCOVERY_MODS = ['new', 'best', 'explained', 'underrated', 'highlights', 'review', '2026', 'deep dive'];
+const STOP_WORDS = new Set(['the','and','for','with','from','that','this','what','when','how','why','who','you','your','are','was','were','have','has','not','but','can','will','just','like','more','out','all','into','over','about','most','best','new','part','episode','official','video','live','full','ft','feat']);
+
+function shuffleArr(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function pickOne(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function extractTitleTopics(history = []) {
+  const counts = new Map();
+  for (const h of history.slice(0, 40)) {
+    const words = String(h.title || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
+    for (const w of words) {
+      if (w.length >= 4 && !STOP_WORDS.has(w) && !/^\d+$/.test(w)) {
+        counts.set(w, (counts.get(w) || 0) + 1);
+      }
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 12);
+}
+
 export function getRecommendedQueries(store) {
-  const chCounts = new Map();
-  for (const h of (store.history || []).slice(0, 60)) {
-    if (h.channel) chCounts.set(h.channel, (chCounts.get(h.channel) || 0) + 2);
-  }
-  for (const s of (store.searchHistory || []).slice(0, 8)) {
-    chCounts.set(s, (chCounts.get(s) || 0) + 1.5);
-  }
-  const top = [...chCounts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 3);
-  return {
-    personalized: top.length > 0,
-    basis: top,
-    queries: top.length ? top : ['trending videos today']
+  const interests = (store.interests || []).filter(Boolean);
+  const histChs = [...new Set((store.history || []).slice(0, 40).map((h) => h.channel).filter(Boolean))];
+  const histTopics = extractTitleTopics(store.history || []);
+  const searches = [...new Set((store.searchHistory || []).slice(0, 12).filter(Boolean))];
+
+  const basis = shuffleArr([...new Set([...interests, ...searches.slice(0, 4), ...histChs.slice(0, 4)])]).slice(0, 4);
+  const queries = [];
+  const used = new Set();
+  const pushQ = (q) => {
+    const clean = String(q || '').trim();
+    if (clean && !used.has(clean.toLowerCase())) { used.add(clean.toLowerCase()); queries.push(clean); }
   };
+
+  // 1. User Preferences (interests) with random fresh angle
+  if (interests.length) {
+    const pref = pickOne(interests);
+    pushQ(`${pref} ${pickOne(DISCOVERY_MODS)}`);
+  }
+  // 2. Watch history topic OR search history with discovery angle (discovers RELATED creators, not just exact channel!)
+  if (searches.length && Math.random() < 0.55) {
+    const sq = pickOne(searches);
+    pushQ(Math.random() < 0.5 ? `${sq} ${pickOne(DISCOVERY_MODS)}` : sq);
+  } else if (histTopics.length) {
+    const t1 = pickOne(histTopics);
+    pushQ(`${t1} ${pickOne(DISCOVERY_MODS)}`);
+  } else if (histChs.length) {
+    pushQ(`like ${pickOne(histChs)} creators`);
+  }
+  // 3. Always include a fresh random "New Discovery" topic outside your usual bubble!
+  const lowerAll = new Set([...interests, ...histChs, ...searches].map((x) => x.toLowerCase()));
+  const freshPool = DISCOVERY_POOL.filter((d) => !lowerAll.has(d.toLowerCase()));
+  const discoveryTopic = pickOne(freshPool.length ? freshPool : DISCOVERY_POOL);
+  pushQ(discoveryTopic);
+
+  // Fill up to 3 queries if user has little/no history yet
+  while (queries.length < 3) {
+    pushQ(pickOne(DISCOVERY_POOL));
+  }
+
+  return {
+    personalized: interests.length > 0 || histChs.length > 0 || searches.length > 0,
+    basis,
+    discoveryTopic,
+    queries: queries.slice(0, 3)
+  };
+}
+
+export async function fetchForYouFeed(store) {
+  const rec = getRecommendedQueries(store);
+  const batches = await Promise.all(
+    rec.queries.map((q) => ytSearch(q, { limit: 16 }).catch(() => []))
+  );
+  const seenHistory = new Set((store.history || []).map((h) => h.videoId));
+  const subChannels = new Set((store.subscriptions || []).map((s) => s.channelId).filter(Boolean));
+  const subNames = new Set((store.subscriptions || []).map((s) => (s.name || '').toLowerCase()).filter(Boolean));
+
+  const dedup = new Map();
+  for (const list of batches) {
+    for (const v of list) {
+      if (v?.videoId && !dedup.has(v.videoId)) dedup.set(v.videoId, v);
+    }
+  }
+  const freshNew = [];
+  const familiar = [];
+  const perCh = new Map();
+  for (const v of shuffleArr([...dedup.values()])) {
+    const chKey = (v.channelId || v.channel || '').toLowerCase();
+    const count = perCh.get(chKey) || 0;
+    if (chKey && count >= 2) continue; // Keep variety — max 2 per creator!
+    perCh.set(chKey, count + 1);
+    const isSub = (v.channelId && subChannels.has(v.channelId)) || subNames.has((v.channel || '').toLowerCase());
+    const isSeen = seenHistory.has(v.videoId);
+    if (!isSeen && !isSub) freshNew.push(v);
+    else familiar.push(v);
+  }
+  // Interleave ~4 fresh discoveries for every 1 familiar video so you always find new stuff!
+  const mixed = [];
+  let fi = 0, ki = 0;
+  while (fi < freshNew.length || ki < familiar.length) {
+    for (let k = 0; k < 4 && fi < freshNew.length; k++) mixed.push(freshNew[fi++]);
+    if (ki < familiar.length) mixed.push(familiar[ki++]);
+  }
+  return { rec, videos: mixed.slice(0, 30) };
 }
 
 // ---------------- YouTube Stream Extraction (Ad-Free Direct + Fallback) ----------------
