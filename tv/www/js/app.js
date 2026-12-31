@@ -1057,27 +1057,31 @@ function renderWatch() {
       <div class="tv-hud" id="tv-hud">
         <div class="tv-hud-top">
           <div>
-            <div class="page-nav-bar">
+            <div class="page-nav-bar" style="flex-wrap:wrap">
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-back">${ICONS.back}<span>Back</span></button>
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-home">${ICONS.home}<span>Home</span></button>
               <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? 'Ad-Free Active' : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span></span>
+              ${s.mode === 'embed' && !isTw ? `
+                <button type="button" class="page-nav-btn tv-focusable" id="tvw-info">${state.infoOpen ? 'Hide Info' : 'Info & Comments'}</button>
+                <button type="button" class="page-nav-btn tv-focusable" id="tvw-save">${store.watchLater.some((w) => w.videoId === s.videoId) ? 'Saved ✓' : 'Watch Later'}</button>
+                ${(s.channelId || s.channel) ? `<button type="button" class="page-nav-btn tv-focusable" id="tvw-channel">Channel</button>` : ''}
+                ${s.channelId ? `<button type="button" class="page-nav-btn tv-focusable" id="tvw-sub" style="${isSubscribed(s.channelId) ? '' : 'background:var(--ct-accent);border-color:var(--ct-accent)'}">${isSubscribed(s.channelId) ? 'Subscribed ✓' : 'Subscribe'}</button>` : ''}
+              ` : ''}
             </div>
             <h2 class="tv-hud-title">${esc(s.title)}</h2>
             <div class="tv-hud-sub">${esc(isTw ? `${s.displayName} · ${s.viewersText}` : [s.channel, s.subscribersText, s.viewsText, s.dateText].filter(Boolean).join(' · '))}</div>
           </div>
         </div>
-        <div class="player-controls">
-          ${s.mode !== 'embed' ? `<div class="scrub-track">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div></div>` : ''}
+        ${s.mode !== 'embed' ? `<div class="player-controls">
+          <div class="scrub-track">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div></div>
           <div class="ctrl-row">
             <div class="ctrl-left">
-              ${s.mode !== 'embed' ? `
-                <button type="button" class="p-btn tv-focusable" id="tvw-play">${ICONS.pause}<span>Pause</span></button>
-                <button type="button" class="p-btn tv-focusable" id="tvw-r30">${ICONS.rew}<span>30s</span></button>
-                <button type="button" class="p-btn tv-focusable" id="tvw-r10">${ICONS.rew}<span>10s</span></button>
-                <button type="button" class="p-btn tv-focusable" id="tvw-f10"><span>10s</span>${ICONS.fwd}</button>
-                <button type="button" class="p-btn tv-focusable" id="tvw-mute">${ICONS.vol}</button>
-                ${s.isLive ? `<button type="button" class="p-btn live-pill tv-focusable" id="tvw-live">● LIVE</button>` : `<span class="p-time" id="tvw-time">0:00</span>`}
-              ` : ''}
+              <button type="button" class="p-btn tv-focusable" id="tvw-play">${ICONS.pause}<span>Pause</span></button>
+              <button type="button" class="p-btn tv-focusable" id="tvw-r30">${ICONS.rew}<span>30s</span></button>
+              <button type="button" class="p-btn tv-focusable" id="tvw-r10">${ICONS.rew}<span>10s</span></button>
+              <button type="button" class="p-btn tv-focusable" id="tvw-f10"><span>10s</span>${ICONS.fwd}</button>
+              <button type="button" class="p-btn tv-focusable" id="tvw-mute">${ICONS.vol}</button>
+              ${s.isLive ? `<button type="button" class="p-btn live-pill tv-focusable" id="tvw-live">● LIVE</button>` : `<span class="p-time" id="tvw-time">0:00</span>`}
             </div>
             <div class="ctrl-right">
               ${!isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-info">${state.infoOpen ? 'Hide Info' : 'Info & Comments'}</button>` : ''}
@@ -1089,7 +1093,7 @@ function renderWatch() {
             </div>
           </div>
           ${sbSegs.length ? `<div class="sb-legend"><span><i class="sb-dot" style="background:#22c55e"></i>Sponsor</span><span><i class="sb-dot" style="background:#f59e0b"></i>Self-Promo</span><span><i class="sb-dot" style="background:#06b6d4"></i>Intro</span><span><i class="sb-dot" style="background:#a855f7"></i>Outro</span></div>` : ''}
-        </div>
+        </div>` : ''}
       </div>
     </div>
     ${!isTw ? `<aside class="tv-info-panel ${state.infoOpen ? '' : 'collapsed'}" id="tv-info-panel">
