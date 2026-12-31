@@ -747,3 +747,114 @@ html, body {
 }
 .m-btn.primary { background: var(--ct-accent); border-color: var(--ct-accent); color: #fff; }
 .m-btn.tw { background: var(--tw-accent); border-color: var(--tw-accent); color: #fff; }
+
+/* Custom Channel Page & Subscribe / Import UI */
+.m-ch-hero {
+  border-radius: var(--ct-radius);
+  overflow: hidden;
+  background: var(--ct-surface);
+  border: 1px solid var(--ct-border);
+  margin-bottom: 12px;
+}
+.m-ch-banner {
+  position: relative; height: 112px; overflow: hidden;
+  background: linear-gradient(125deg, var(--ct-accent-soft), var(--ct-surface-2));
+}
+.m-ch-banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.m-ch-banner::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to top, rgba(0,0,0,0.42), transparent 65%);
+}
+.m-ch-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.m-ch-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.m-ch-big-av {
+  width: 60px; min-width: 60px; height: 60px; border-radius: 99px;
+  background: linear-gradient(135deg, var(--ct-accent), #6366f1);
+  color: #fff; font-weight: 800; font-size: 1.4rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative;
+}
+.m-ch-big-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.m-ch-link {
+  border: none; background: transparent; padding: 0; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.m-ch-link:hover { color: var(--ct-accent); }
+.m-sub-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 10px; border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
+  background: var(--ct-accent-soft); color: var(--ct-text);
+  font-size: 0.72rem; font-weight: 700; cursor: pointer;
+}
+.m-sub-pill.subbed { background: var(--ct-surface-2); border-color: var(--ct-border); color: var(--ct-text-muted); }
+.m-unavail { opacity: 0.55; }
+.m-unavail-badge {
+  display: inline-block; margin-left: 5px; padding: 1px 5px; border-radius: 4px;
+  font-size: 0.6rem; font-weight: 800; background: rgba(239, 68, 68, 0.2); color: #f87171;
+}
+.m-file-label {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 9px 14px; border-radius: 99px;
+  border: 1px solid var(--ct-border); background: var(--ct-surface-2);
+  color: var(--ct-text); font-size: 0.8rem; font-weight: 700; cursor: pointer;
+}
+.m-file-label.primary { background: var(--ct-accent); border-color: var(--ct-accent); color: #fff; }
+.m-file-label.tw { background: var(--tw-accent); border-color: var(--tw-accent); color: #fff; }
+.m-file-label input[type="file"] { display: none; }
+
+/* Android Tablet / Wide Screen Desktop-Style Layout! */
+@media (min-width: 768px) {
+  .m-shell {
+    display: grid;
+    grid-template-columns: 204px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "top top"
+      "nav stage"
+      "nav mini";
+  }
+  .m-topbar { grid-area: top; padding: 10px 16px; }
+  .m-stage { grid-area: stage; }
+  .m-mini-music { grid-area: mini; }
+  .m-bottom-nav {
+    grid-area: nav;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 14px 10px;
+    border-top: none;
+    border-right: 1px solid var(--ct-border);
+  }
+  .m-nav-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 10px;
+    font-size: 0.9rem;
+  }
+  .m-nav-btn.active {
+    background: var(--ct-accent-soft);
+    color: var(--ct-text);
+  }
+  .m-nav-btn.m-nav-twitch.active {
+    background: var(--tw-soft);
+    color: #d8bfff;
+  }
+  .m-pane { padding: 18px 22px 32px; }
+  .m-ch-banner { height: 165px; }
+  .m-grid { grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .m-shorts-grid { grid-template-columns: repeat(4, 1fr); }
+}
+@media (min-width: 1180px) {
+  .m-grid { grid-template-columns: repeat(4, 1fr); }
+}

@@ -211,17 +211,24 @@ export function getRecommendedQueries(store) {
 
 // ---------------- YouTube Stream Extraction (Ad-Free Direct + Fallback) ----------------
 export async function ytGetStream(videoId) {
-  // 1. Try YouTube InnerTube ANDROID / TVHTML5 / IOS clients directly
+  // 1. Try YouTube InnerTube clients directly (keeps 100% custom ClearTube player overlay!)
   const clients = [
-    { clientName: 'ANDROID', clientVersion: '19.09.37', androidSdkVersion: 34, hl: 'en', gl: 'US' },
-    { clientName: 'IOS', clientVersion: '19.09.3', deviceModel: 'iPhone16,2', hl: 'en', gl: 'US' }
+    { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 35, hl: 'en', gl: 'US' },
+    { clientName: 'IOS', clientVersion: '20.10.4', deviceModel: 'iPhone16,2', hl: 'en', gl: 'US' },
+    { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', hl: 'en', gl: 'US' },
+    { clientName: 'WEB_EMBEDDED_PLAYER', clientVersion: '1.20250401.00.00', hl: 'en', gl: 'US' }
   ];
   for (const client of clients) {
     try {
       const data = await httpJson('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ context: { client }, videoId, contentCheckOk: true, racyCheckOk: true })
+        body: JSON.stringify({
+          context: { client, thirdParty: { embedUrl: 'https://www.youtube.com/' } },
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true
+        })
       });
       const sd = data?.streamingData;
       const details = data?.videoDetails || {};
@@ -232,6 +239,7 @@ export async function ytGetStream(videoId) {
           videoId,
           title: details.title || 'YouTube Video',
           channel: details.author || 'YouTube',
+          channelId: details.channelId || '',
           isLive: Boolean(details.isLive || details.isLiveContent),
           durationSec: Number(details.lengthSeconds) || 0,
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
@@ -247,6 +255,7 @@ export async function ytGetStream(videoId) {
           videoId,
           title: details.title || 'YouTube Video',
           channel: details.author || 'YouTube',
+          channelId: details.channelId || '',
           isLive: Boolean(details.isLive),
           durationSec: Number(details.lengthSeconds) || 0,
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,

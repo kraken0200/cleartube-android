@@ -3,6 +3,10 @@ import {
   getRecommendedQueries, ytmSearch, twitchBrowse, twitchGetStream,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
+import {
+  ytGetChannel, fetchSubscribedFeed, parseTakeoutSubsCsv, parseTakeoutHistoryJson,
+  ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks
+} from './features.js';
 import { installSpatialNav, setFocus, focusFirst, getFocused } from './spatial-nav.js';
 
 const STORE_KEY = 'ct_tv_store_v1';
@@ -34,7 +38,9 @@ const SB_COLORS = { sponsor: '#22c55e', selfpromo: '#f59e0b', intro: '#06b6d4', 
 
 const defaultStore = {
   theme: 'obsidian', ecoMode: false, sponsorBlock: true, showChat: true,
-  history: [], searchHistory: [], watchLater: [], likedSongs: [], musicHistory: [], twitchFollows: []
+  history: [], searchHistory: [], watchLater: [],
+  subscriptions: [], musicPlaylists: [],
+  likedSongs: [], musicHistory: [], twitchFollows: []
 };
 let store = (() => {
   try { return { ...defaultStore, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') }; }
@@ -52,6 +58,8 @@ const state = {
   tab: 'home', tabStack: [], homeCat: 'All', homeVideos: [], homeRecs: { personalized: false, basis: [] },
   searchQuery: '', searchResults: [], searchSugs: [], shortsVideos: [],
   musicQuery: '', musicTab: 'search', musicTracks: [], musicQueue: [], musicIdx: -1, musicCur: null,
+  activePlId: null, channelPage: null, channelTab: 'videos', channelLoading: false,
+  subsFeed: [], subsFeedLoading: false,
   twTab: 'browse', twGame: '', twStreams: [], twCats: [], twFollowStatuses: {},
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
@@ -145,6 +153,48 @@ function hideBrokenImgs(root) {
   root.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true }));
 }
 
+function isSubscribed(channelId) {
+  return Boolean(channelId && (store.subscriptions || []).some((s) => s.channelId === channelId));
+}
+
+function toggleSub(ch) {
+  if (!ch?.channelId) { toast('Channel ID unavailable'); return false; }
+  const idx = (store.subscriptions || []).findIndex((s) => s.channelId === ch.channelId);
+  if (idx >= 0) {
+    store.subscriptions.splice(idx, 1);
+    saveStore();
+    renderSidebarSubs();
+    toast(`Unsubscribed from ${ch.name || 'channel'}`);
+    return false;
+  }
+  store.subscriptions = [{
+    channelId: ch.channelId,
+    name: ch.name || 'Channel',
+    avatar: ch.avatar || '',
+    url: ch.url || `https://www.youtube.com/channel/${ch.channelId}`,
+    addedAt: new Date().toISOString()
+  }, ...(store.subscriptions || [])];
+  saveStore();
+  renderSidebarSubs();
+  toast(`Subscribed to ${ch.name || 'channel'}!`);
+  return true;
+}
+
+function renderSidebarSubs() {
+  const wrap = document.getElementById('sb-subs-wrap');
+  const list = document.getElementById('sb-subs-list');
+  if (!wrap || !list) return;
+  const subs = store.subscriptions || [];
+  wrap.style.display = subs.length ? 'flex' : 'none';
+  list.innerHTML = subs.slice(0, 15).map((s) => `
+    <button type="button" class="sb-tw-item tv-focusable" data-sbch="${esc(s.channelId)}">
+      ${avHtml(s.avatar, s.name, false)}
+      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.name)}</span>
+    </button>`).join('');
+  hideBrokenImgs(list);
+  list.querySelectorAll('[data-sbch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.sbch, 'videos'));
+}
+
 function renderSidebarTwitch() {
   const wrap = document.getElementById('sb-tw-wrap');
   const list = document.getElementById('sb-tw-list');
@@ -169,7 +219,7 @@ function switchTab(tab, focusContent = false, push = true) {
   if (backBtn) backBtn.disabled = state.tabStack.length === 0 && !state.watchOpen;
 
   if (tab === 'shorts' && !state.shortsVideos.length) loadShorts();
-  if (tab === 'music' && !state.musicTracks.length) loadMusic('popular music hits');
+  if (tab === 'music' && !state.musicTracks.length) { renderMusic(); loadMusic('popular music hits', false); }
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
   if (tab === 'search') renderSearch();
   if (tab === 'library') renderLibrary();
@@ -181,21 +231,40 @@ function switchTab(tab, focusContent = false, push = true) {
 
 // ---------------- HOME ----------------
 function ytCardHtml(v) {
+  const hasCh = Boolean(v.channelId || v.channel);
+  const subbed = isSubscribed(v.channelId);
   return `
-    <button type="button" class="video-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}" data-yt-c="${esc(v.channel)}">
-      <div class="thumb">
-        <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
-        <div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>
-        ${v.duration ? `<span class="thumb-badge ${v.isLive ? 'live-pill' : ''}">${esc(v.duration)}</span>` : ''}
-      </div>
-      <div class="video-info">
-        ${avHtml(v.avatar, v.channel)}
-        <div style="min-width:0;flex:1">
-          <h3 class="video-title">${esc(v.title)}</h3>
-          <div class="video-meta">${esc(v.channel)}${v.views ? ` · ${esc(v.views)}` : ''}</div>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <button type="button" class="video-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}" data-yt-c="${esc(v.channel)}">
+        <div class="thumb">
+          <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+          <div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>
+          ${v.duration ? `<span class="thumb-badge ${v.isLive ? 'live-pill' : ''}">${esc(v.duration)}</span>` : ''}
         </div>
-      </div>
-    </button>`;
+        <div class="video-info">
+          ${avHtml(v.avatar, v.channel)}
+          <div style="min-width:0;flex:1">
+            <h3 class="video-title">${esc(v.title)}</h3>
+            <div class="video-meta">${esc(v.channel)}${v.views ? ` · ${esc(v.views)}` : ''}</div>
+          </div>
+        </div>
+      </button>
+      ${hasCh ? `<div class="yt-card-foot">
+        <button type="button" class="yt-ch-chip tv-focusable" data-open-ch="${esc(v.channelId || v.channel)}">${esc(v.channel || 'Channel')}</button>
+        ${v.channelId ? `<button type="button" class="yt-mini-sub tv-focusable ${subbed ? 'subbed' : ''}" data-yt-sub="${esc(v.channelId)}" data-yt-subn="${esc(v.channel)}" data-yt-suba="${esc(v.avatar || '')}">${subbed ? 'Subbed ✓' : '+ Sub'}</button>` : ''}
+      </div>` : ''}
+    </div>`;
+}
+
+function bindYtCards(root) {
+  hideBrokenImgs(root);
+  root.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, el.dataset.ytC));
+  root.querySelectorAll('[data-open-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.openCh, 'videos'));
+  root.querySelectorAll('[data-yt-sub]').forEach((b) => b.onclick = () => {
+    const now = toggleSub({ channelId: b.dataset.ytSub, name: b.dataset.ytSubn, avatar: b.dataset.ytSuba });
+    b.classList.toggle('subbed', now);
+    b.textContent = now ? 'Subbed ✓' : '+ Sub';
+  });
 }
 
 function renderHome() {
@@ -216,10 +285,9 @@ function renderHome() {
     </div>
     ${state.homeVideos.length ? `<div class="video-grid">${state.homeVideos.map(ytCardHtml).join('')}</div>` : `<div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free videos...</div>`}
   `;
-  hideBrokenImgs(pane);
+  bindYtCards(pane);
   pane.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => loadHome(b.dataset.cat));
   pane.querySelectorAll('[data-hq]').forEach((b) => b.onclick = () => { switchTab('search'); runTvSearch(b.dataset.hq); });
-  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, el.dataset.ytC));
 }
 
 async function loadHome(cat = 'All') {
@@ -255,17 +323,18 @@ function renderSearch() {
     <div class="chips-row">${QUICK_SEARCHES.map((s) => `<button type="button" class="chip dashed tv-focusable" data-sq="${esc(s)}">${esc(s)}</button>`).join('')}</div>
     ${state.searchResults.length ? `<div class="tv-sec-title">Results (${state.searchResults.length})</div><div class="video-grid">${state.searchResults.map(ytCardHtml).join('')}</div>` : ''}
   `;
-  hideBrokenImgs(pane);
+  bindYtCards(pane);
   const inp = pane.querySelector('#tv-search-input');
   pane.querySelector('#tv-search-form')?.addEventListener('submit', (e) => { e.preventDefault(); runTvSearch(inp.value); });
   pane.querySelectorAll('[data-sq]').forEach((b) => b.onclick = () => runTvSearch(b.dataset.sq));
-  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, el.dataset.ytC));
 }
 
 async function runTvSearch(query) {
   const q = String(query || '').trim();
   if (!q) return;
   if (/twitch\.tv\//i.test(q)) { openTwitchStream(q); return; }
+  if (/music\.youtube\.com\/playlist\?list=/i.test(q)) { switchTab('music', true); return importMusicPlUrl(q); }
+  if (q.startsWith('@') || /youtube\.com\/(channel\/|@)/i.test(q)) { return openChannelPage(q, 'videos'); }
   state.searchQuery = q;
   store.searchHistory = [q, ...store.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12);
   saveStore();
@@ -290,54 +359,227 @@ async function loadShorts() {
   } catch (e) { pane.innerHTML = `<div class="tv-loading">${esc(e.message)}</div>`; }
 }
 
+// ---------------- CUSTOM CHANNEL PAGE ----------------
+async function openChannelPage(channelIdOrHandle, tab = 'videos') {
+  if (!channelIdOrHandle) return;
+  state.channelTab = tab;
+  state.channelLoading = true;
+  state.channelPage = null;
+  if (state.watchOpen) closeWatch();
+  switchTab('channel', true);
+  renderChannel();
+  try {
+    state.channelPage = await ytGetChannel(channelIdOrHandle, tab);
+  } catch (e) {
+    toast(`Channel error: ${e.message}`);
+  } finally {
+    state.channelLoading = false;
+    renderChannel();
+    if (state.tab === 'channel') setTimeout(() => focusFirst(document.getElementById('pane-channel')), 40);
+  }
+}
+
+function renderChannel() {
+  const pane = document.getElementById('pane-channel');
+  if (!pane) return;
+  const goBackTab = () => {
+    if (state.tabStack.length) switchTab(state.tabStack.pop(), true, false);
+    else switchTab('home', true);
+  };
+  if (state.channelLoading) {
+    pane.innerHTML = `<div class="chips-row"><button type="button" class="chip tv-focusable" id="ch-back">← Back</button><button type="button" class="chip tv-focusable" id="ch-home">Home</button></div><div class="tv-loading"><div class="tv-spinner"></div>Loading channel page...</div>`;
+    pane.querySelector('#ch-back').onclick = goBackTab;
+    pane.querySelector('#ch-home').onclick = () => switchTab('home', true);
+    return;
+  }
+  const ch = state.channelPage;
+  if (!ch) {
+    pane.innerHTML = `<div class="chips-row"><button type="button" class="chip tv-focusable" id="ch-back">← Back</button><button type="button" class="chip tv-focusable" id="ch-home">Home</button></div><div class="tv-loading">Couldn't load channel.</div>`;
+    pane.querySelector('#ch-back').onclick = goBackTab;
+    pane.querySelector('#ch-home').onclick = () => switchTab('home', true);
+    return;
+  }
+  const subbed = isSubscribed(ch.channelId);
+  pane.innerHTML = `
+    <div class="chips-row">
+      <button type="button" class="chip tv-focusable" id="ch-back">← Back</button>
+      <button type="button" class="chip tv-focusable" id="ch-home">Home</button>
+    </div>
+    <section class="tv-ch-hero">
+      <div class="tv-ch-banner">${ch.banner ? `<img src="${esc(ch.banner)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
+      <div class="tv-ch-body">
+        <div class="tv-ch-left">
+          <span class="tv-ch-big-av">${esc(ch.name.charAt(0).toUpperCase())}${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="">` : ''}</span>
+          <div style="min-width:0">
+            <h1 class="tv-ch-name">${esc(ch.name)}</h1>
+            <div class="tv-ch-meta">${[ch.handle, ch.subscribersText, ch.videosCountText].filter(Boolean).map(esc).join(' · ')}</div>
+          </div>
+        </div>
+        <button type="button" class="tv-sub-pill tv-focusable ${subbed ? 'subbed' : ''}" id="ch-sub-btn">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
+      </div>
+      <div class="chips-row" style="padding:0 22px 16px;margin-bottom:0">
+        ${['videos', 'shorts', 'live'].map((t) => `<button type="button" class="chip tv-focusable ${state.channelTab === t ? 'active' : ''}" data-ch-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
+      </div>
+    </section>
+    ${ch.items.length ? `<div class="video-grid">${ch.items.map((v) => `
+      <button type="button" class="video-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}" data-yt-c="${esc(ch.name)}">
+        <div class="thumb">
+          <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+          <div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>
+          ${v.duration ? `<span class="thumb-badge ${v.isLive ? 'live-pill' : ''}">${esc(v.duration)}</span>` : ''}
+        </div>
+        <div class="video-info">
+          <div style="min-width:0;flex:1">
+            <h3 class="video-title">${esc(v.title)}</h3>
+            <div class="video-meta">${[v.views, v.age].filter(Boolean).map(esc).join(' · ')}</div>
+          </div>
+        </div>
+      </button>`).join('')}</div>` : `<div class="tv-loading">No items on this tab.</div>`}
+  `;
+  hideBrokenImgs(pane);
+  pane.querySelector('#ch-back').onclick = goBackTab;
+  pane.querySelector('#ch-home').onclick = () => switchTab('home', true);
+  pane.querySelector('#ch-sub-btn').onclick = () => { toggleSub(ch); renderChannel(); setTimeout(() => setFocus(document.getElementById('ch-sub-btn'), false), 20); };
+  pane.querySelectorAll('[data-ch-tab]').forEach((b) => b.onclick = () => openChannelPage(ch.channelId, b.dataset.chTab));
+  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, el.dataset.ytC));
+}
+
+async function importMusicPlUrl(rawUrl) {
+  toast('Importing YouTube Music playlist...');
+  try {
+    const pl = await ytmImportPlaylistByUrl(rawUrl);
+    store.musicPlaylists = [pl, ...(store.musicPlaylists || [])];
+    saveStore();
+    state.musicTab = 'playlists';
+    state.activePlId = pl.id;
+    toast(`Imported "${pl.name}" (${pl.items.length} songs)!`);
+    renderMusic();
+  } catch (e) { toast(e.message); }
+}
+
 // ---------------- MUSIC ----------------
 function renderMusic() {
   const pane = document.getElementById('pane-music');
   const mTab = state.musicTab || 'search';
   const audio = document.getElementById('tv-audio-el');
-  const list = mTab === 'liked' ? store.likedSongs : mTab === 'history' ? store.musicHistory : state.musicTracks;
+  const pls = store.musicPlaylists || [];
+  const activePl = mTab === 'playlists' && state.activePlId ? pls.find((p) => p.id === state.activePlId) : null;
+  const list = mTab === 'liked' ? store.likedSongs : mTab === 'history' ? store.musicHistory : mTab === 'playlists' ? (activePl?.items || []) : state.musicTracks;
+  let bodyHtml = '';
+  if (mTab === 'playlists') {
+    if (activePl) {
+      bodyHtml = `
+        <div class="chips-row">
+          <button type="button" class="chip tv-focusable" id="tvpl-back">← Playlists</button>
+          <button type="button" class="chip primary tv-focusable" id="tvpl-play-all">▶ Play All</button>
+          <button type="button" class="chip tv-focusable" id="tvpl-del">Delete Playlist</button>
+        </div>
+        <div class="tv-sec-title" style="margin-top:0">${esc(activePl.name)} (${activePl.items.length} songs)</div>
+        <div class="tv-track-list">${activePl.items.map((t, i) => `
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="tv-track-row tv-focusable ${t.unavailable ? 'm-unavail' : ''}" data-mi="${i}" style="flex:1">
+              <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
+              <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title || t.videoId)}${t.unavailable ? `<span class="m-unavail-badge">${esc(t.unavailableReason || 'REMOVED')}</span>` : ''}</div><div class="tv-track-sub">${esc(t.artist || 'YouTube Music')}</div></div>
+            </button>
+            <button type="button" class="chip tv-focusable" data-tvpl-rm="${i}" title="Remove track">×</button>
+          </div>`).join('')}</div>`;
+    } else {
+      bodyHtml = `
+        <form class="tv-search-row" id="tvpl-imp-form">
+          <input type="text" class="tv-input tv-focusable" id="tvpl-imp-url" placeholder="Paste YouTube Music playlist URL or ID...">
+          <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Import</button>
+        </form>
+        <div class="chips-row">
+          <label class="tv-file-label tv-focusable" tabindex="0">Import Takeout CSV(s)<input type="file" id="tvpl-csv-file" accept=".csv,.txt" multiple></label>
+        </div>
+        <div class="tv-track-list">${pls.length ? pls.map((p) => `
+          <button type="button" class="tv-track-row tv-focusable" data-open-pl="${esc(p.id)}">
+            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="">
+            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(p.name)}</div><div class="tv-track-sub">${(p.items || []).length} songs</div></div>
+            <span style="color:var(--ct-text-dim);font-size:0.85rem">Open ›</span>
+          </button>`).join('') : `<div class="tv-loading">No playlists yet — paste a YouTube Music playlist URL/ID or import a Takeout CSV above!</div>`}</div>`;
+    }
+  } else {
+    bodyHtml = `
+      ${mTab === 'now' && state.musicCur ? `
+        <div class="tv-now-panel">
+          <img src="${esc(state.musicCur.thumbnail)}" alt="" class="tv-now-art">
+          <div style="flex:1;min-width:0">
+            <h2 style="margin:0 0 6px;font-size:1.5rem">${esc(state.musicCur.title)}</h2>
+            <div style="font-size:0.95rem;color:var(--ct-text-muted);margin-bottom:16px">${esc(state.musicCur.artist)}</div>
+            <div class="chips-row" style="margin-bottom:0">
+              <button type="button" class="chip tv-focusable" id="tvm-prev">⏮ Prev</button>
+              <button type="button" class="chip primary tv-focusable" id="tvm-play">${audio?.paused ? '▶ Play' : '⏸ Pause'}</button>
+              <button type="button" class="chip tv-focusable" id="tvm-next">⏭ Next</button>
+              <button type="button" class="chip tv-focusable" id="tvm-like">${store.likedSongs.some((s) => s.videoId === state.musicCur.videoId) ? '♥ Liked' : '♡ Like'}</button>
+            </div>
+          </div>
+        </div>` : ''}
+      ${mTab === 'search' ? `
+        <form class="tv-search-row" id="tvm-form">
+          <input type="text" class="tv-input tv-focusable" id="tvm-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
+          <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Search</button>
+        </form>
+        <div class="chips-row">${MUSIC_EDITIONS.map((e) => `<button type="button" class="chip dashed tv-focusable" data-med="${esc(e)}">+ ${esc(e)}</button>`).join('')}</div>` : ''}
+      <div class="tv-track-list">${list.map((t, i) => `
+        <button type="button" class="tv-track-row tv-focusable" data-mi="${i}">
+          <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
+          <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title)}</div><div class="tv-track-sub">${esc(t.artist)}</div></div>
+        </button>`).join('')}</div>`;
+  }
   pane.innerHTML = `
     <section class="hero-banner">
       <div>
         <div class="hero-eyebrow">ClearTube Music · All Versions · Ad-Free</div>
         <h1>YouTube Music TV</h1>
-        <p>Every version: Original, Ultimate, Slowed + Reverb, Sped Up, Instrumental &amp; Remix.</p>
+        <p>Every version: Original, Ultimate, Slowed + Reverb, Sped Up, Instrumental &amp; Playlists.</p>
       </div>
     </section>
     <div class="chips-row">
       <button type="button" class="chip tv-focusable ${mTab === 'search' ? 'active' : ''}" data-mt="search">Search</button>
+      <button type="button" class="chip tv-focusable ${mTab === 'playlists' ? 'active' : ''}" data-mt="playlists">Playlists (${pls.length})</button>
       ${state.musicCur ? `<button type="button" class="chip tv-focusable ${mTab === 'now' ? 'active' : ''}" data-mt="now">Now Playing</button>` : ''}
       <button type="button" class="chip tv-focusable ${mTab === 'liked' ? 'active' : ''}" data-mt="liked">Liked (${store.likedSongs.length})</button>
       <button type="button" class="chip tv-focusable ${mTab === 'history' ? 'active' : ''}" data-mt="history">History (${store.musicHistory.length})</button>
     </div>
-    ${mTab === 'now' && state.musicCur ? `
-      <div class="tv-now-panel">
-        <img src="${esc(state.musicCur.thumbnail)}" alt="" class="tv-now-art">
-        <div style="flex:1;min-width:0">
-          <h2 style="margin:0 0 6px;font-size:1.5rem">${esc(state.musicCur.title)}</h2>
-          <div style="font-size:0.95rem;color:var(--ct-text-muted);margin-bottom:16px">${esc(state.musicCur.artist)}</div>
-          <div class="chips-row" style="margin-bottom:0">
-            <button type="button" class="chip tv-focusable" id="tvm-prev">⏮ Prev</button>
-            <button type="button" class="chip primary tv-focusable" id="tvm-play">${audio?.paused ? '▶ Play' : '⏸ Pause'}</button>
-            <button type="button" class="chip tv-focusable" id="tvm-next">⏭ Next</button>
-            <button type="button" class="chip tv-focusable" id="tvm-like">${store.likedSongs.some((s) => s.videoId === state.musicCur.videoId) ? '♥ Liked' : '♡ Like'}</button>
-          </div>
-        </div>
-      </div>` : ''}
-    ${mTab === 'search' ? `
-      <form class="tv-search-row" id="tvm-form">
-        <input type="text" class="tv-input tv-focusable" id="tvm-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
-        <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Search</button>
-      </form>
-      <div class="chips-row">${MUSIC_EDITIONS.map((e) => `<button type="button" class="chip dashed tv-focusable" data-med="${esc(e)}">+ ${esc(e)}</button>`).join('')}</div>` : ''}
-    <div class="tv-track-list">${list.map((t, i) => `
-      <button type="button" class="tv-track-row tv-focusable" data-mi="${i}">
-        <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
-        <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title)}</div><div class="tv-track-sub">${esc(t.artist)}</div></div>
-      </button>`).join('')}</div>
+    ${bodyHtml}
   `;
   pane.querySelectorAll('[data-mt]').forEach((b) => b.onclick = () => { state.musicTab = b.dataset.mt; renderMusic(); });
   pane.querySelector('#tvm-form')?.addEventListener('submit', (e) => { e.preventDefault(); loadMusic(pane.querySelector('#tvm-input').value); });
+  pane.querySelector('#tvpl-imp-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const u = pane.querySelector('#tvpl-imp-url')?.value?.trim() || '';
+    if (u) importMusicPlUrl(u);
+  });
+  pane.querySelector('#tvpl-csv-file')?.addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])];
+    if (!files.length) return;
+    toast('Reading playlist CSV...');
+    let total = 0;
+    for (const f of files) {
+      const parsed = parseTakeoutMusicCsv(await f.text(), f.name.replace(/\.csv$/i, ''));
+      if (parsed.items.length) {
+        await hydrateMusicTracks(parsed.items, 80);
+        store.musicPlaylists = [{ id: `csv-${Date.now()}-${Math.random()}`, name: parsed.name, items: parsed.items, createdAt: new Date().toISOString() }, ...(store.musicPlaylists || [])];
+        total += parsed.items.length;
+      }
+    }
+    saveStore();
+    toast(total ? `Imported ${total} songs!` : 'No valid Video IDs found in CSV.');
+    renderMusic();
+  });
+  pane.querySelectorAll('[data-open-pl]').forEach((b) => b.onclick = () => { state.activePlId = b.dataset.openPl; renderMusic(); });
+  pane.querySelector('#tvpl-back')?.addEventListener('click', () => { state.activePlId = null; renderMusic(); });
+  pane.querySelector('#tvpl-del')?.addEventListener('click', () => {
+    store.musicPlaylists = (store.musicPlaylists || []).filter((p) => p.id !== state.activePlId);
+    state.activePlId = null; saveStore(); toast('Playlist deleted'); renderMusic();
+  });
+  pane.querySelector('#tvpl-play-all')?.addEventListener('click', () => { if (activePl?.items?.length) playMusic(activePl.items, 0); });
+  pane.querySelectorAll('[data-tvpl-rm]').forEach((b) => b.onclick = () => {
+    if (!activePl) return;
+    activePl.items.splice(Number(b.dataset.tvplRm), 1);
+    saveStore(); renderMusic();
+  });
   pane.querySelectorAll('[data-med]').forEach((b) => b.onclick = () => loadMusic(`${state.musicQuery || 'Playboi Carti'} ${b.dataset.med}`));
   pane.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => playMusic(list, Number(b.dataset.mi)));
   pane.querySelector('#tvm-play')?.addEventListener('click', () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); renderMusic(); });
@@ -351,14 +593,15 @@ function renderMusic() {
   });
 }
 
-async function loadMusic(q) {
+async function loadMusic(q, forceSearchTab = true) {
   state.musicQuery = q || 'popular music hits';
-  state.musicTab = 'search';
+  if (forceSearchTab) state.musicTab = 'search';
   try { state.musicTracks = await ytmSearch(state.musicQuery); } catch (e) { toast(e.message); }
-  renderMusic();
+  if (state.tab === 'music' && state.musicTab === 'search') renderMusic();
 }
 async function playMusic(queue, idx) {
   const tr = queue[idx]; if (!tr) return;
+  if (tr.unavailable) { toast(`"${tr.title}" is ${tr.unavailableReason || 'unavailable'}`); return; }
   state.musicQueue = queue; state.musicIdx = idx; state.musicCur = tr; state.musicTab = 'now';
   store.musicHistory = [tr, ...store.musicHistory.filter((h) => h.videoId !== tr.videoId)].slice(0, 60); saveStore();
   document.getElementById('tmp-art').src = tr.thumbnail;
@@ -654,6 +897,8 @@ function renderWatch() {
               ` : ''}
             </div>
             <div class="ctrl-right">
+              ${!isTw && (s.channelId || s.channel) ? `<button type="button" class="p-btn tv-focusable" id="tvw-channel">Channel</button>` : ''}
+              ${!isTw && s.channelId ? `<button type="button" class="p-btn ${isSubscribed(s.channelId) ? '' : 'tw'} tv-focusable" id="tvw-sub" style="${isSubscribed(s.channelId) ? '' : 'background:var(--ct-accent);border-color:var(--ct-accent)'}">${isSubscribed(s.channelId) ? 'Subscribed ✓' : 'Subscribe'}</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn ${isFol ? '' : 'tw'} tv-focusable" id="tvw-follow">${isFol ? 'Following ✓' : '+ Follow'}</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-chat">${state.chatOpen ? 'Hide Chat' : 'Show Chat'}</button>` : ''}
             </div>
@@ -667,6 +912,13 @@ function renderWatch() {
 
   ov.querySelector('#tvw-back').onclick = closeWatch;
   ov.querySelector('#tvw-home').onclick = () => { closeWatch(); switchTab('home', true); };
+  ov.querySelector('#tvw-channel')?.addEventListener('click', () => { if (!isTw) openChannelPage(s.channelId || s.channel, 'videos'); });
+  ov.querySelector('#tvw-sub')?.addEventListener('click', (e) => {
+    const now = toggleSub({ channelId: s.channelId, name: s.channel, avatar: s.avatar });
+    e.currentTarget.style.background = now ? '' : 'var(--ct-accent)';
+    e.currentTarget.style.borderColor = now ? '' : 'var(--ct-accent)';
+    e.currentTarget.textContent = now ? 'Subscribed ✓' : 'Subscribe';
+  });
   ov.querySelector('#tvw-follow')?.addEventListener('click', (e) => {
     const idx = store.twitchFollows.findIndex((f) => f.login === s.login);
     if (idx >= 0) store.twitchFollows.splice(idx, 1);
@@ -783,6 +1035,18 @@ function renderLibrary() {
       <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
       <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
     </div>
+    <div class="tv-sec-title">YouTube Subscriptions (${(store.subscriptions || []).length})</div>
+    <div class="chips-row">
+      <button type="button" class="chip primary tv-focusable" id="tvl-load-feed">Load Subs Feed</button>
+      <label class="tv-file-label tv-focusable" tabindex="0">Import Subs (.csv)<input type="file" id="tvl-imp-subs" accept=".csv,.txt"></label>
+      <label class="tv-file-label tv-focusable" tabindex="0">Import History (.json)<input type="file" id="tvl-imp-hist" accept=".json"></label>
+    </div>
+    <form class="tv-search-row" id="tvl-add-ch-form">
+      <input type="text" class="tv-input tv-focusable" id="tvl-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
+      <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Add Channel</button>
+    </form>
+    ${(store.subscriptions || []).length ? `<div class="chips-row">${store.subscriptions.slice(0, 30).map((s) => `<button type="button" class="chip tv-focusable" data-lib-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:10px;font-size:0.9rem">Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
+    ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="tv-sec-title">Latest From Subscriptions</div><div class="video-grid">${state.subsFeed.slice(0, 12).map(ytCardHtml).join('')}</div>` : ''}
     ${store.history.length ? `<div class="tv-sec-title">Watch History (${store.history.length})</div><div class="video-grid">${store.history.slice(0, 8).map(ytCardHtml).join('')}</div>` : ''}
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.textContent}`); });
@@ -794,12 +1058,46 @@ function renderLibrary() {
   };
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderLibrary(); toast(store.ecoMode ? 'Firestick Eco Mode ON (16 MB buffer)' : 'Balanced Mode ON (60fps zero-blur)'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderLibrary(); };
-  pane.querySelectorAll('[data-yt-play]').forEach((b) => b.onclick = () => openYtVideo(b.dataset.ytPlay, b.dataset.ytT, b.dataset.ytC));
+  pane.querySelector('#tvl-imp-subs')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const imported = parseTakeoutSubsCsv(await f.text());
+    const seen = new Set((store.subscriptions || []).map((s) => s.channelId));
+    const fresh = imported.filter((s) => !seen.has(s.channelId));
+    store.subscriptions = [...fresh, ...(store.subscriptions || [])];
+    saveStore(); renderSidebarSubs(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderLibrary();
+  });
+  pane.querySelector('#tvl-imp-hist')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const imported = parseTakeoutHistoryJson(await f.text());
+    const seen = new Set((store.history || []).map((h) => h.videoId));
+    const fresh = imported.filter((h) => !seen.has(h.videoId));
+    store.history = [...fresh, ...(store.history || [])].slice(0, 200);
+    saveStore(); toast(`Imported ${fresh.length} watched videos! For You updated.`); renderLibrary();
+  });
+  pane.querySelector('#tvl-add-ch-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = pane.querySelector('#tvl-add-ch-inp')?.value?.trim(); if (!raw) return;
+    try {
+      const ch = await ytGetChannel(raw, 'videos');
+      if (!isSubscribed(ch.channelId)) toggleSub(ch);
+      else toast(`Already subscribed to ${ch.name}`);
+      openChannelPage(ch.channelId, 'videos');
+    } catch (err) { toast(err.message); }
+  });
+  pane.querySelector('#tvl-load-feed')?.addEventListener('click', async () => {
+    if (!store.subscriptions.length) { toast('Subscribe to a channel or import CSV first!'); return; }
+    state.subsFeedLoading = true; renderLibrary();
+    try { state.subsFeed = await fetchSubscribedFeed(store.subscriptions); }
+    finally { state.subsFeedLoading = false; renderLibrary(); }
+  });
+  pane.querySelectorAll('[data-lib-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.libCh, 'videos'));
+  bindYtCards(pane);
 }
 
 // ---------------- INIT ----------------
 function init() {
   applyTheme();
+  renderSidebarSubs();
   renderSidebarTwitch();
   document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => switchTab(b.dataset.tab, true));
   document.getElementById('tb-home').onclick = () => switchTab('home', true);

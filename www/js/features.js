@@ -1,0 +1,441 @@
+/* ==========================================================================
+   ClearTube Shared Features — Channel Pages, Subscribe, Takeout Importers
+   (Subscriptions CSV, Watch History JSON, YouTube Music Playlists URL & CSV)
+   ========================================================================== */
+
+const YT_CTX = { client: { clientName: 'WEB', clientVersion: '2.20250401.00.00', hl: 'en', gl: 'US' } };
+const YTM_CTX = { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250401.01.00', hl: 'en', gl: 'US' } };
+const TAB_PARAMS = {
+  videos: 'EgZ2aWRlb3PyBgQKAjoA',
+  shorts: 'EgZzaG9ydHPyBgUKA5oBAA%3D%3D',
+  live: 'EgdzdHJlYW1z8gYECgJ6AA%3D%3D'
+};
+
+function runs(obj) {
+  if (!obj) return '';
+  if (typeof obj === 'string') return obj;
+  if (obj.simpleText) return obj.simpleText;
+  if (Array.isArray(obj.runs)) return obj.runs.map((r) => r.text || '').join('');
+  return '';
+}
+
+function parseCsvLine(line) {
+  const cols = [];
+  let cur = '';
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+      else inQ = !inQ;
+    } else if (ch === ',' && !inQ) { cols.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  cols.push(cur);
+  return cols;
+}
+
+async function postJson(url, body) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+function walkChannelVideos(node, out = [], seen = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) walkChannelVideos(x, out, seen); return out; }
+  const v = node.videoRenderer || node.gridVideoRenderer;
+  if (v?.videoId && !seen.has(v.videoId)) {
+    seen.add(v.videoId);
+    const dur = runs(v.lengthText);
+    const isLive = !dur && (v.badges || []).some((b) => /LIVE/i.test(b?.metadataBadgeRenderer?.label || ''));
+    out.push({
+      videoId: v.videoId,
+      title: runs(v.title) || 'Video',
+      views: runs(v.shortViewCountText || v.viewCountText),
+      age: runs(v.publishedTimeText),
+      duration: isLive ? 'LIVE' : dur,
+      isLive,
+      thumbnail: `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`
+    });
+    return out;
+  }
+  const r = node.reelItemRenderer;
+  if (r?.videoId && !seen.has(r.videoId)) {
+    seen.add(r.videoId);
+    out.push({
+      videoId: r.videoId,
+      title: runs(r.headline) || 'Short',
+      views: runs(r.viewCountText),
+      duration: 'SHORT',
+      isShort: true,
+      thumbnail: `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`
+    });
+    return out;
+  }
+  const lv = node.lockupViewModel;
+  if (lv?.contentId && /^[\w-]{11}$/.test(lv.contentId) && !seen.has(lv.contentId)) {
+    if (!lv.contentType || lv.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO') {
+      seen.add(lv.contentId);
+      const lmd = lv.metadata?.lockupMetadataViewModel || {};
+      const title = lmd.title?.content || runs(lmd.title) || 'Video';
+      const parts = lmd.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts || [];
+      const views = parts.find((p) => /view|watching/i.test(p?.text?.content || ''))?.text?.content || parts[0]?.text?.content || '';
+      const age = parts.find((p) => /ago|streamed|premier/i.test(p?.text?.content || ''))?.text?.content || parts[1]?.text?.content || '';
+      let dur = '';
+      let isLive = false;
+      for (const ov of (lv.contentImage?.thumbnailViewModel?.overlays || [])) {
+        for (const bg of (ov.thumbnailBottomOverlayViewModel?.badges || [])) {
+          const b = bg.thumbnailBadgeViewModel;
+          if (!b) continue;
+          if (/LIVE/i.test(b.badgeStyle || '') || /^LIVE$/i.test((b.text || '').trim())) { isLive = true; dur = 'LIVE'; }
+          else if (!dur && b.text) dur = b.text;
+        }
+      }
+      out.push({
+        videoId: lv.contentId,
+        title,
+        views,
+        age,
+        duration: dur,
+        isLive,
+        thumbnail: `https://i.ytimg.com/vi/${lv.contentId}/mqdefault.jpg`
+      });
+      return out;
+    }
+  }
+  const sl = node.shortsLockupViewModel;
+  if (sl) {
+    const vid = sl.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId
+      || (String(sl.entityId || '').match(/([\w-]{11})$/) || [])[1] || '';
+    if (vid && !seen.has(vid)) {
+      seen.add(vid);
+      const acc = String(sl.accessibilityText || '');
+      const title = sl.overlayMetadata?.primaryText?.content
+        || acc.replace(/,\s*[\d.,KMB\s]+views?\s*-\s*play Short$/i, '').trim()
+        || 'Short';
+      const views = sl.overlayMetadata?.secondaryText?.content
+        || (acc.match(/([\d.,]+(?:\s*(?:thousand|million|billion|[KMB]))?\s*views?)/i) || [])[1]
+        || '';
+      out.push({
+        videoId: vid,
+        title,
+        views,
+        duration: 'SHORT',
+        isShort: true,
+        thumbnail: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`
+      });
+      return out;
+    }
+  }
+  for (const k of Object.keys(node)) walkChannelVideos(node[k], out, seen);
+  return out;
+}
+
+export async function ytGetChannel(channelIdOrInput, tab = 'videos') {
+  let browseId = String(channelIdOrInput || '').trim();
+  if (!/^UC[\w-]{20,}$/.test(browseId)) {
+    const url = browseId.startsWith('http')
+      ? browseId
+      : browseId.startsWith('@')
+      ? `https://www.youtube.com/${browseId}`
+      : `https://www.youtube.com/@${browseId.replace(/^\/+/, '')}`;
+    const resolved = await postJson('https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false', {
+      context: YT_CTX,
+      url
+    });
+    browseId = resolved?.endpoint?.browseEndpoint?.browseId || '';
+    if (!browseId) throw new Error('Could not resolve YouTube channel.');
+  }
+
+  const data = await postJson('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    context: YT_CTX,
+    browseId,
+    params: TAB_PARAMS[tab] || TAB_PARAMS.videos
+  });
+
+  const md = data?.metadata?.channelMetadataRenderer || {};
+  const ph = data?.header?.pageHeaderRenderer;
+  const c4 = data?.header?.c4TabbedHeaderRenderer;
+
+  let name = md.title || c4?.title || ph?.pageTitle || 'Channel';
+  let avatar = md.avatar?.thumbnails?.slice(-1)[0]?.url || c4?.avatar?.thumbnails?.slice(-1)[0]?.url || '';
+  let banner = c4?.banner?.thumbnails?.slice(-1)[0]?.url || '';
+  let handle = '';
+  let subscribersText = runs(c4?.subscriberCountText);
+  let videosCountText = runs(c4?.videosCountText);
+  const description = md.description || '';
+
+  if (ph?.content?.pageHeaderViewModel) {
+    const vm = ph.content.pageHeaderViewModel;
+    const avSrcs = vm.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
+    if (!avatar && avSrcs.length) avatar = avSrcs[Math.min(1, avSrcs.length - 1)]?.url || avSrcs[0]?.url || '';
+    const bnSrcs = vm.banner?.imageBannerViewModel?.image?.sources || [];
+    if (!banner && bnSrcs.length) banner = bnSrcs[Math.min(1, bnSrcs.length - 1)]?.url || bnSrcs[0]?.url || '';
+    const rows = vm.metadata?.contentMetadataViewModel?.metadataRows || [];
+    for (const row of rows) {
+      for (const p of (row.metadataParts || [])) {
+        const t = p?.text?.content || '';
+        if (t.startsWith('@')) handle = t;
+        else if (/subscriber/i.test(t) && !subscribersText) subscribersText = t;
+        else if (/video/i.test(t) && !videosCountText) videosCountText = t;
+      }
+    }
+  }
+
+  const items = walkChannelVideos(data?.contents || data).slice(0, 48).map((it) => ({
+    ...it,
+    channel: name,
+    channelId: browseId,
+    avatar
+  }));
+
+  return {
+    channelId: browseId,
+    name,
+    handle: handle || md.vanityChannelUrl?.split('/').pop() || '',
+    avatar,
+    banner,
+    subscribersText,
+    videosCountText,
+    description,
+    url: `https://www.youtube.com/channel/${browseId}`,
+    items
+  };
+}
+
+export async function fetchSubscribedFeed(subs = []) {
+  const pick = (subs || []).filter((s) => s?.channelId).slice(0, 8);
+  if (!pick.length) return [];
+  const results = await Promise.all(
+    pick.map((s) => ytGetChannel(s.channelId, 'videos').then((c) => c.items.slice(0, 3)).catch(() => []))
+  );
+  // Interleave so every subscribed creator shows up near the top!
+  const out = [];
+  const seen = new Set();
+  for (let round = 0; round < 3; round++) {
+    for (const arr of results) {
+      const it = arr[round];
+      if (it?.videoId && !seen.has(it.videoId)) {
+        seen.add(it.videoId);
+        out.push(it);
+      }
+    }
+  }
+  return out;
+}
+
+export function parseTakeoutSubsCsv(csvText) {
+  const clean = String(csvText || '').replace(/^\uFEFF/, '');
+  const lines = clean.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 2) return [];
+  const header = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const idIdx = header.findIndex((h) => h.includes('channel id') || h === 'id');
+  const urlIdx = header.findIndex((h) => h.includes('channel url') || h === 'url');
+  const nameIdx = header.findIndex((h) => h.includes('title') || h.includes('name'));
+  const out = [];
+  const seen = new Set();
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCsvLine(lines[i]);
+    const cid = (idIdx >= 0 ? cols[idIdx] : '').trim();
+    const name = (nameIdx >= 0 ? cols[nameIdx] : '').trim();
+    const url = (urlIdx >= 0 ? cols[urlIdx] : '').trim() || (cid ? `https://www.youtube.com/channel/${cid}` : '');
+    if (!cid || seen.has(cid)) continue;
+    seen.add(cid);
+    out.push({ channelId: cid, name: name || cid, url, avatar: '', addedAt: new Date().toISOString() });
+  }
+  return out;
+}
+
+export function parseTakeoutHistoryJson(jsonText) {
+  const arr = JSON.parse(String(jsonText || '[]'));
+  if (!Array.isArray(arr)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const row of arr) {
+    if (out.length >= 150) break;
+    const url = row?.titleUrl || '';
+    const m = url.match(/[?&]v=([\w-]{11})/);
+    if (!m || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    const title = String(row.title || '').replace(/^Watched\s+/i, '').trim() || 'Video';
+    const channel = row?.subtitles?.[0]?.name || '';
+    const chUrl = row?.subtitles?.[0]?.url || '';
+    const cid = (chUrl.match(/\/channel\/(UC[\w-]{20,})/) || [])[1] || '';
+    out.push({
+      videoId: m[1],
+      title,
+      channel,
+      channelId: cid,
+      thumbnail: `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg`
+    });
+  }
+  return out;
+}
+
+export function extractPlaylistId(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/[?&]list=([\w-]+)/i);
+  if (m) return m[1];
+  if (/^(PL|OLAK|RD|UU|FL|LL)[\w-]{8,}$/i.test(s)) return s;
+  return '';
+}
+
+function walkPlaylistItems(node, out = [], seen = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) walkPlaylistItems(x, out, seen); return out; }
+  const r = node.musicResponsiveListItemRenderer;
+  if (r) {
+    const vid = r.playlistItemData?.videoId
+      || r.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+    if (vid && !seen.has(vid)) {
+      seen.add(vid);
+      const title = runs(r.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text) || 'Track';
+      const sub = runs(r.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
+      const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+      const unavail = r.musicItemRendererDisplayPolicy === 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT'
+        || /^\[(deleted|private) video\]$/i.test(title);
+      out.push({
+        videoId: vid,
+        title,
+        artist: sub.split('•')[0]?.trim() || 'Artist',
+        thumbnail: thumbs.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`,
+        unavailable: unavail,
+        unavailableReason: unavail ? 'Removed' : ''
+      });
+    }
+    return out;
+  }
+  const pv = node.playlistVideoRenderer;
+  if (pv?.videoId && !seen.has(pv.videoId)) {
+    seen.add(pv.videoId);
+    const title = runs(pv.title) || 'Track';
+    const unavail = /^\[(deleted|private) video\]$/i.test(title);
+    out.push({
+      videoId: pv.videoId,
+      title,
+      artist: runs(pv.shortBylineText) || 'Artist',
+      thumbnail: `https://i.ytimg.com/vi/${pv.videoId}/mqdefault.jpg`,
+      unavailable: unavail,
+      unavailableReason: unavail ? 'Removed' : ''
+    });
+    return out;
+  }
+  for (const k of Object.keys(node)) walkPlaylistItems(node[k], out, seen);
+  return out;
+}
+
+function findContinuation(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const x of node) { const c = findContinuation(x); if (c) return c; }
+    return null;
+  }
+  if (node.continuationEndpoint?.continuationCommand?.token) {
+    return node.continuationEndpoint.continuationCommand.token;
+  }
+  if (node.nextContinuationData?.continuation) return node.nextContinuationData.continuation;
+  for (const k of Object.keys(node)) {
+    const c = findContinuation(node[k]);
+    if (c) return c;
+  }
+  return null;
+}
+
+export async function ytmImportPlaylistByUrl(rawUrlOrId) {
+  const plId = extractPlaylistId(rawUrlOrId);
+  if (!plId) throw new Error('Enter a valid YouTube Music / YouTube playlist URL or ID.');
+
+  const first = await postJson('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    context: YTM_CTX,
+    browseId: plId.startsWith('VL') ? plId : `VL${plId}`
+  });
+
+  const title = runs(first?.header?.musicDetailHeaderRenderer?.title)
+    || runs(first?.header?.musicResponsiveHeaderRenderer?.title)
+    || runs(first?.header?.musicEditablePlaylistDetailHeaderRenderer?.header?.musicDetailHeaderRenderer?.title)
+    || `Playlist (${plId.slice(0, 8)})`;
+
+  const seen = new Set();
+  const tracks = [];
+  const push = (list) => {
+    for (const t of list) {
+      if (!seen.has(t.videoId)) { seen.add(t.videoId); tracks.push(t); }
+    }
+  };
+  push(walkPlaylistItems(first));
+
+  let cont = findContinuation(first);
+  let pages = 0;
+  while (cont && pages < 5 && tracks.length < 400) {
+    pages++;
+    try {
+      const next = await postJson('https://music.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+        context: YTM_CTX,
+        continuation: cont
+      });
+      const before = tracks.length;
+      push(walkPlaylistItems(next));
+      if (tracks.length === before) break;
+      cont = findContinuation(next);
+    } catch { break; }
+  }
+
+  if (!tracks.length) throw new Error('No tracks found (is the playlist private?). Try Google Takeout CSV instead!');
+  return {
+    id: `imp-${plId}-${Date.now()}`,
+    name: title,
+    sourceId: plId,
+    items: tracks,
+    createdAt: new Date().toISOString()
+  };
+}
+
+export function parseTakeoutMusicCsv(csvText, fallbackName = 'Imported Playlist') {
+  const clean = String(csvText || '').replace(/^\uFEFF/, '');
+  const lines = clean.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 2) return { name: fallbackName, items: [] };
+  const header = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+  const vidIdx = header.findIndex((h) => h === 'video id' || h === 'videoid' || h === 'video_id');
+  const titleIdx = header.findIndex((h) => h === 'song title' || h === 'title');
+  const artistIdx = header.findIndex((h) => h === 'artist name 1' || h === 'artist' || h === 'artist name');
+  if (vidIdx < 0) return { name: fallbackName, items: [] };
+  const items = [];
+  const seen = new Set();
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCsvLine(lines[i]);
+    const vid = (cols[vidIdx] || '').trim();
+    if (!/^[\w-]{11}$/.test(vid) || seen.has(vid)) continue;
+    seen.add(vid);
+    items.push({
+      videoId: vid,
+      title: (titleIdx >= 0 ? cols[titleIdx] : '').trim() || '',
+      artist: (artistIdx >= 0 ? cols[artistIdx] : '').trim() || '',
+      thumbnail: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`
+    });
+  }
+  return { name: fallbackName, items };
+}
+
+export async function hydrateMusicTracks(tracks = [], maxCount = 60) {
+  const need = tracks.filter((t) => !t.title || !t.artist).slice(0, maxCount);
+  for (let i = 0; i < need.length; i += 6) {
+    await Promise.all(need.slice(i, i + 6).map(async (t) => {
+      try {
+        const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${t.videoId}`)}&format=json`);
+        if (res.status === 404) { t.unavailable = true; t.unavailableReason = 'Removed'; if (!t.title) t.title = `Removed (${t.videoId})`; return; }
+        if (res.status === 401 || res.status === 403) { t.unavailable = true; t.unavailableReason = 'Private'; if (!t.title) t.title = `Private (${t.videoId})`; return; }
+        if (!res.ok) return;
+        const j = await res.json();
+        if (!t.title && j.title) t.title = j.title;
+        if (!t.artist && j.author_name) t.artist = j.author_name;
+        if (j.thumbnail_url) t.thumbnail = j.thumbnail_url;
+      } catch {}
+    }));
+  }
+  return tracks;
+}
