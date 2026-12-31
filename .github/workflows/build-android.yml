@@ -107,47 +107,65 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Copy TV APK
+      - name: Copy TV APKs (Google TV + Firestick)
         run: |
-          cp tv/android/app/build/outputs/apk/debug/app-debug.apk ClearTube-TV.apk
-          ls -lh ClearTube-TV.apk
+          cp tv/android/app/build/outputs/apk/debug/app-debug.apk ClearTube-GoogleTV.apk
+          cp tv/android/app/build/outputs/apk/debug/app-debug.apk ClearTube-Firestick.apk
+          ls -lh ClearTube-GoogleTV.apk ClearTube-Firestick.apk
 
-      - name: Upload TV APK Artifact
+      - name: Upload Google TV APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ClearTube-TV-APK
-          path: ClearTube-TV.apk
+          name: ClearTube-GoogleTV-APK
+          path: ClearTube-GoogleTV.apk
+          retention-days: 90
+
+      - name: Upload Firestick APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearTube-Firestick-APK
+          path: ClearTube-Firestick.apk
           retention-days: 90
 
   publish-release:
-    name: Publish Both APKs to GitHub Releases
+    name: Publish All 3 APKs to GitHub Releases
     needs: [build-apk, build-tv-apk]
     runs-on: ubuntu-latest
 
     steps:
-      - name: Download Phone APK
+      - name: Download Android Phone APK
         uses: actions/download-artifact@v4
         with:
           name: ClearTube-Android-APK
 
-      - name: Download TV APK
+      - name: Download Google TV APK
         uses: actions/download-artifact@v4
         with:
-          name: ClearTube-TV-APK
+          name: ClearTube-GoogleTV-APK
 
-      - name: Publish Release with Both APKs
+      - name: Download Firestick APK
+        uses: actions/download-artifact@v4
+        with:
+          name: ClearTube-Firestick-APK
+
+      - name: Publish Release with Separate Named APK Links
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'android-latest' }}
-          name: ClearTube APKs (Android Phone + Google TV & Firestick)
+          name: ClearTube APKs (Android, Google TV & Firestick)
           body: |
             Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat).
 
             ### Direct Download Links
-            - **Android Phone:** `https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk`
-            - **Google TV & Amazon Firestick (Downloader app):** `https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-TV.apk`
+            - **ClearTube Android APK (Phone / Tablet):**
+              https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk
+            - **ClearTube Google TV APK (Downloader app):**
+              https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk
+            - **ClearTube Firestick APK (Downloader app):**
+              https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk
           files: |
             ClearTube-Android.apk
-            ClearTube-TV.apk
+            ClearTube-GoogleTV.apk
+            ClearTube-Firestick.apk
           draft: false
           prerelease: false
