@@ -259,7 +259,6 @@ export async function ytGetStream(videoId) {
 
   // 2. Try Piped public API fallback (auto-updated list!)
   for (const base of activeRules.pipedInstances) {
-  for (const base of PIPED_FALLBACKS) {
     try {
       const p = await httpJson(`${base}/streams/${videoId}`);
       if (p?.hls) {
