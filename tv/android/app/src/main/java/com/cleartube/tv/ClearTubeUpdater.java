@@ -69,6 +69,7 @@ public class ClearTubeUpdater extends Plugin {
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "ClearTube-TV-Updater");
                     conn.connect();
                     int code = conn.getResponseCode();
                     if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -95,6 +96,11 @@ public class ClearTubeUpdater extends Plugin {
                 long readTotal = 0;
                 int lastPct = -1;
                 int n;
+                if (total <= 0) {
+                    JSObject ev = new JSObject();
+                    ev.put("percent", -1);
+                    notifyListeners("updateProgress", ev);
+                }
                 while ((n = in.read(buf)) != -1) {
                     out.write(buf, 0, n);
                     readTotal += n;
@@ -119,7 +125,7 @@ public class ClearTubeUpdater extends Plugin {
                 Uri apkUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", outFile);
                 Intent install = new Intent(Intent.ACTION_VIEW);
                 install.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 ctx.startActivity(install);
 
                 JSObject ret = new JSObject();

@@ -64,36 +64,51 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
+  localVersion: '1.3.0', localVersionCode: 6, latestVersion: '',
+  updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
 
 const UPDATE_MANIFEST_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/version.json';
 
-async function checkForUpdate(silent = true) {
+async function loadLocalVersion() {
   const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  if (!plugin?.getAppVersion) return;
   try {
+    const lv = await plugin.getAppVersion();
+    if (lv?.versionName) state.localVersion = String(lv.versionName);
+    if (lv?.versionCode) state.localVersionCode = Number(lv.versionCode) || state.localVersionCode;
+  } catch {}
+}
+
+async function checkForUpdate(silent = true) {
+  state.updateChecking = true;
+  state.updateStatus = 'Checking GitHub...';
+  if (state.tab === 'library') renderLibrary();
+  try {
+    await loadLocalVersion();
     const res = await fetch(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const remote = await res.json();
-    let localCode = 0;
-    let localName = '1.2.0';
-    if (plugin?.getAppVersion) {
-      const lv = await plugin.getAppVersion();
-      localCode = Number(lv?.versionCode) || 0;
-      localName = lv?.versionName || localName;
-    }
+    const localCode = Number(state.localVersionCode) || 0;
     const remoteCode = Number(remote?.tvVersionCode) || 0;
+    state.latestVersion = String(remote?.tvVersion || state.localVersion);
+    state.updateCheckedAt = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     if (remoteCode > localCode && remote?.googleTvUrl) {
-      state.updateInfo = { version: remote.tvVersion || 'new', versionCode: remoteCode, url: remote.googleTvUrl, notes: remote.notes || '' };
-      state.updateStatus = `Update available: v${state.updateInfo.version}`;
-      toast(`New ClearTube TV v${state.updateInfo.version} available! Open Library to update.`);
+      state.updateInfo = { version: state.latestVersion, versionCode: remoteCode, url: remote.googleTvUrl, notes: remote.notes || '' };
+      state.updateStatus = `Update available: v${state.latestVersion}`;
+      toast(`New ClearTube TV v${state.latestVersion} available! Open Library to install.`);
+      if (state.tab === 'home') renderHome();
     } else {
       state.updateInfo = null;
-      state.updateStatus = `Up to date (v${localName})`;
-      if (!silent) toast(`You're up to date (v${localName})!`);
+      state.updateStatus = `Up to date (v${state.localVersion})`;
+      if (!silent) toast(`You're on the latest version (v${state.localVersion})!`);
     }
   } catch {
+    state.updateStatus = 'Could not reach update server';
     if (!silent) toast('Could not check updates right now');
+  } finally {
+    state.updateChecking = false;
   }
   if (state.tab === 'library') renderLibrary();
 }
@@ -103,33 +118,43 @@ async function installAvailableUpdate() {
   const info = state.updateInfo;
   if (!info?.url) return checkForUpdate(false);
   if (!plugin?.downloadAndInstall) {
-    toast('Updater requires the installed APK');
+    toast('Install updates from inside the TV APK');
     return;
   }
   state.updatePct = 0;
-  state.updateStatus = 'Downloading update... 0%';
+  state.updateStatus = `Downloading v${info.version}... 0%`;
   if (state.tab === 'library') renderLibrary();
   try {
     const listener = await plugin.addListener?.('updateProgress', (ev) => {
-      state.updatePct = Number(ev?.percent) || 0;
-      state.updateStatus = `Downloading update... ${state.updatePct}%`;
-      const btn = document.getElementById('tvl-update');
-      if (btn) btn.textContent = state.updateStatus;
+      const pct = Number(ev?.percent);
+      if (pct >= 0) {
+        state.updatePct = pct;
+        state.updateStatus = `Downloading v${info.version}... ${pct}%`;
+      } else {
+        state.updatePct = 15;
+        state.updateStatus = `Downloading v${info.version}...`;
+      }
+      const st = document.getElementById('tvl-upd-status');
+      const bar = document.getElementById('tvl-upd-fill');
+      const btn = document.getElementById('tvl-install-upd');
+      if (st) st.textContent = state.updateStatus;
+      if (bar) bar.style.width = `${state.updatePct}%`;
+      if (btn) btn.textContent = pct >= 0 ? `Downloading... ${pct}%` : 'Downloading...';
     });
     const r = await plugin.downloadAndInstall({ url: info.url });
     listener?.remove?.();
     if (r?.needsPermission) {
       state.updatePct = -1;
-      state.updateStatus = r.message || 'Allow unknown apps, then tap Update again.';
+      state.updateStatus = r.message || 'Allow "Install unknown apps", then press Install again.';
       toast(state.updateStatus);
     } else {
       state.updatePct = 100;
-      state.updateStatus = 'Opening Android installer...';
-      toast('Tap Install to finish updating!');
+      state.updateStatus = 'Installer opened — press Install to finish!';
+      toast('Press Install to finish updating!');
     }
   } catch (e) {
     state.updatePct = -1;
-    state.updateStatus = `Update error: ${e?.message || e}`;
+    state.updateStatus = `Update failed: ${e?.message || e}`;
     toast(state.updateStatus);
   }
   if (state.tab === 'library') renderLibrary();
@@ -279,6 +304,7 @@ function renderHome() {
       </div>
       <span class="remote-pill">D-Pad Move · OK Play · Back Exit</span>
     </section>
+    ${state.updateInfo ? `<div class="chips-row"><button type="button" class="chip primary tv-focusable" id="tv-home-upd">⬇ Update ClearTube TV to v${esc(state.updateInfo.version)} available — Open Updater</button></div>` : ''}
     <div class="chips-row">
       ${YT_CATS.map((c) => `<button type="button" class="chip tv-focusable ${state.homeCat === c ? 'active' : ''}" data-cat="${c}">${c === 'All' && rec.personalized ? 'For You' : c}</button>`).join('')}
       ${(rec.basis || []).map((b) => `<button type="button" class="chip dashed tv-focusable" data-hq="${esc(b)}">${esc(b)}</button>`).join('')}
@@ -286,6 +312,7 @@ function renderHome() {
     ${state.homeVideos.length ? `<div class="video-grid">${state.homeVideos.map(ytCardHtml).join('')}</div>` : `<div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free videos...</div>`}
   `;
   bindYtCards(pane);
+  pane.querySelector('#tv-home-upd')?.addEventListener('click', () => switchTab('library', true));
   pane.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => loadHome(b.dataset.cat));
   pane.querySelectorAll('[data-hq]').forEach((b) => b.onclick = () => { switchTab('search'); runTvSearch(b.dataset.hq); });
 }
@@ -1028,9 +1055,23 @@ function renderLibrary() {
     </section>
     <div class="tv-sec-title" style="margin-top:0">Theme Preset</div>
     <div class="chips-row">${THEMES.map((t) => `<button type="button" class="chip tv-focusable ${store.theme === t.id ? 'active' : ''}" data-th="${t.id}">${t.name}</button>`).join('')}</div>
-    <div class="tv-sec-title">Engine, Updates &amp; Performance</div>
+    <div class="tv-sec-title">App Updates &amp; Version</div>
+    <div class="tv-update-card ${state.updateInfo ? 'has-update' : ''}">
+      <div class="tv-upd-row">
+        <div>
+          <div class="tv-upd-ver">ClearTube TV v${esc(state.localVersion)} <span style="color:var(--ct-text-dim);font-size:0.85rem">(build ${state.localVersionCode})</span></div>
+          <div class="tv-upd-meta" id="tvl-upd-status">${esc(state.updateStatus || (state.latestVersion ? `Latest: v${state.latestVersion}` : 'Press Check for Updates to check GitHub Releases'))}${state.updateCheckedAt ? ` · Checked ${esc(state.updateCheckedAt)}` : ''}</div>
+        </div>
+        <span class="tv-upd-badge ${state.updateInfo ? 'new' : state.latestVersion ? 'ok' : ''}">${state.updateChecking ? 'Checking...' : state.updateInfo ? `v${esc(state.updateInfo.version)} Available` : state.latestVersion ? 'Up to date ✓' : 'Installed'}</span>
+      </div>
+      ${state.updatePct >= 0 ? `<div class="tv-upd-bar"><div id="tvl-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip tv-focusable" id="tvl-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
+        ${state.updateInfo ? `<button type="button" class="chip primary tv-focusable" id="tvl-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
+      </div>
+    </div>
+    <div class="tv-sec-title">Engine &amp; Performance</div>
     <div class="chips-row">
-      <button type="button" class="chip tv-focusable ${state.updateInfo ? 'primary' : ''}" id="tvl-update">${state.updateInfo ? `⬇ Update to v${esc(state.updateInfo.version)}` : (esc(state.updateStatus) || 'Check for Updates')}</button>
       <button type="button" class="chip tv-focusable" id="tvl-adblock">Adblock Rules: ${esc(getAdblockRulesVersion())}</button>
       <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
       <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
@@ -1050,7 +1091,8 @@ function renderLibrary() {
     ${store.history.length ? `<div class="tv-sec-title">Watch History (${store.history.length})</div><div class="video-grid">${store.history.slice(0, 8).map(ytCardHtml).join('')}</div>` : ''}
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; saveStore(); applyTheme(); renderLibrary(); toast(`Theme: ${b.textContent}`); });
-  pane.querySelector('#tvl-update').onclick = () => state.updateInfo ? installAvailableUpdate() : checkForUpdate(false);
+  pane.querySelector('#tvl-check-upd')?.addEventListener('click', () => checkForUpdate(false));
+  pane.querySelector('#tvl-install-upd')?.addEventListener('click', installAvailableUpdate);
   pane.querySelector('#tvl-adblock').onclick = async () => {
     const r = await syncAdblockRules();
     toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
@@ -1154,6 +1196,7 @@ function init() {
     });
   }
 
+  loadLocalVersion();
   loadHome('All');
   setTimeout(() => { checkForUpdate(true); syncAdblockRules(); }, 3500);
 }
