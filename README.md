@@ -1,40 +1,83 @@
-# ClearTube Android (APK Builder Ready for GitHub)
+# ClearTube
 
-A sleek, ad-free, customizable **ClearTube** mobile app for Android — built with **Capacitor 7** and native `CapacitorHttp` (CORS-free requests directly on your phone).
+**Ad-free, deeply customizable YouTube, YouTube Music, and Twitch — with Live DVR rewind, real-time chat, and zero login required.**
 
-## Features Included
-- **Home (`For You`)** — Personalized local recommendations + search bar with live autocomplete & search history + Back/Home buttons.
-- **Shorts** — Tailored vertical Shorts grid.
-- **YouTube Music (Ad-Free)** — Search *all versions* (Original, **Ultimate/Extended**, **Slowed + Reverb**, **Sped Up**, **Instrumental**, **Remix**) with Liked Songs and a persistent mini audio player dock.
-- **Twitch Add-On (Ad-Free)** — Top live streams, categories, search, local Follows, custom frosted-glass player overlay, **1-hour Live DVR rewind (`-10s` / `+10s` / clickable `● LIVE` pill)**, **client-side HLS ad stripping**, and **real-time anonymous Twitch Live Chat** (zero login).
-- **Library & Customization Studio** — 6 themes (`Obsidian`, `Midnight`, `Violet`, `Emerald`, `Sunset`, `Frost`), **SponsorBlock auto-skip**, Watch Later, Watch History, and Followed Twitch Channels stored privately on your phone.
-- **No Google sign-in required.**
+Built for **Android phones/tablets**, **Google TV / Android TV (including Onn 4K)**, and **Amazon Fire TV / Firestick**.
+
+![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Google%20TV%20%7C%20Firestick-ff4558?style=flat-square)
+![Ad-Free](https://img.shields.io/badge/Ads-Blocked-22c55e?style=flat-square)
+![Account](https://img.shields.io/badge/Login-Not%20Required-5b8cff?style=flat-square)
+![Twitch](https://img.shields.io/badge/Twitch-Live%20%2B%20Chat-9147ff?style=flat-square)
 
 ---
 
-## How to Build & Download the `.apk` on GitHub (Free, No Android Studio Needed!)
+## Downloads
 
-### Step 1: Create a new GitHub repo
-1. Go to https://github.com/new
-2. Name it `cleartube-android` (Public or Private) and click **Create repository**.
+Pick the version for your device from the latest automated release (**[Releases Page](https://github.com/kraken0200/cleartube-android/releases)**):
 
-### Step 2: Upload this folder to GitHub
-Open PowerShell inside this folder (`C:\Users\damia\.gemini\antigravity\scratch\cleartube-android`) and run:
-```powershell
-git init
-git add .
-git commit -m "ClearTube Android initial release"
-git branch -M main
-git remote add origin https://github.com/<YOUR-USERNAME>/cleartube-android.git
-git push -u origin main
-```
-*(Or click **Upload files** on GitHub and drag everything in — make sure `.github/workflows/build-android.yml` is included!)*
+| Device | Direct APK Download |
+| :--- | :--- |
+| **Android Phone / Tablet** | [ClearTube-Android.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Android.apk) |
+| **Google TV / Android TV / Onn Stick** | [ClearTube-GoogleTV.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-GoogleTV.apk) |
+| **Amazon Fire TV / Firestick** | [ClearTube-Firestick.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Firestick.apk) |
 
-### Step 3: Download the `.apk` on your Android phone
-1. Open your repo on GitHub and click the **Actions** tab.
-2. Wait ~2–3 minutes for **Build ClearTube Android APK** to turn green ✅.
-3. Go to your repo's **Releases** tab (right sidebar) → tap **`ClearTube-Android.apk`** to download directly onto your phone!
-4. Open the downloaded `.apk`, allow *Install unknown apps* if prompted, and enjoy **ClearTube**!
+> **Tip for TV users:** Paste either TV link into [go.aftvnews.com](https://go.aftvnews.com) to generate a short numeric code for the **Downloader** app.
 
-> **Tip:** To rebuild manually at any time, go to **Actions → Build ClearTube Android APK → Run workflow**.
-> Remember to also run `npx cap sync android` whenever you edit files inside `www/`.
+---
+
+## Features
+
+- **Zero Ads & SponsorBlock Auto-Skip** — Clean direct playback with optional automatic skipping of Sponsor, Self-Promo, Intro, and Outro segments.
+- **YouTube + Shorts + Live Streams** — Personalized local **`For You`** recommendations, search autocomplete, search history, Watch Later, Watch History, and Up Next.
+- **Rewindable Live Streams (DVR)** — Rewind live YouTube & Twitch streams with **`-10s` / `-30s` / `+10s`** controls and a clickable **`● LIVE` / `GO LIVE`** pill.
+- **YouTube Music (All Versions)** — Search every edition: *Original*, *Ultimate / Extended*, *Slowed + Reverb*, *Sped Up*, *Instrumental*, and *Remix*. Includes Liked Songs, History, Shuffle/Repeat, auto-skip, and a full **Now Playing** screen.
+- **Twitch Live Add-On (Built-In Ad Filter)** — Infinite category-chaining browse, Top Categories, one-tap **`+ Follow`**, live/offline status checks, client-side HLS ad stripping, and **real-time anonymous Twitch Live Chat** (no login needed).
+- **Google TV & Firestick Remote Optimization** — True 10-foot **D-pad spatial navigation**, bold focus rings, native Leanback TV launcher banner, Firestick media key support, and **Eco / Low-RAM Mode** (`18 MB` HLS buffer) for older sticks.
+- **Customization Studio** — 6 built-in themes (`Obsidian`, `AMOLED Ink`, `Midnight`, `Catppuccin`, `Nord`, `Daylight`) plus **Data Saver / Eco Mode**.
+
+---
+
+## How to Install
+
+### Android Phone / Tablet
+1. Tap **[ClearTube-Android.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Android.apk)** above to download.
+2. Open the downloaded file and allow **Install unknown apps** if prompted.
+3. Launch **ClearTube** — no sign-in required.
+
+### Google TV / Onn 4K Stick
+1. Install **Downloader** (by AFTVnews) from the Google Play Store.
+2. Enable Developer Options: **Settings → System → About → tap *Android TV OS build* 7 times**.
+3. Go to **Settings → Apps → Special app access → Install unknown apps → Downloader** and turn it **ON**.
+4. Open **Downloader**, enter:
+   ```
+   https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-GoogleTV.apk
+   ```
+5. Click **Install** — **ClearTube TV** appears right on your TV's home app row!
+
+### Amazon Fire TV / Firestick
+1. Install **Downloader** (by AFTVnews) from the Amazon Appstore.
+2. Turn on **Install unknown apps → Downloader: ON** under **Settings → My Fire TV → Developer Options**.
+3. Open **Downloader**, enter:
+   ```
+   https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Firestick.apk
+   ```
+4. Click **Install** and launch **ClearTube TV**!
+
+---
+
+## Privacy & Security
+
+- **100% Local Data** — Follows, Watch History, Watch Later, Likes, and theme settings are stored only on your own device.
+- **Zero Login / Zero Passwords** — Never asks for your Google or Twitch password.
+- **No Tracking or Telemetry** — Zero analytics SDKs, zero backend servers, and WebView remote debugging disabled in release builds.
+- **Automated Open Builds** — Every APK is compiled directly from this source code via GitHub Actions (`.github/workflows/build-android.yml`).
+
+---
+
+## Project Structure
+
+- `/` — **ClearTube Android** (Phone & Tablet, Capacitor 7)
+- `/tv` — **ClearTube TV** (Google TV & Amazon Firestick, Capacitor 7 + Leanback + D-Pad navigation)
+- `/.github/workflows/build-android.yml` — Automated CI workflow building and publishing all 3 APKs
+
+*Note: APKs built by GitHub Actions use standard debug signing for easy personal sideloading, so Android/Firestick will show the normal "Unknown app" prompt on first install.*
