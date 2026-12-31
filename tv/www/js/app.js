@@ -4,8 +4,9 @@ import {
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 import {
-  ytGetChannel, fetchSubscribedFeed, parseTakeoutSubsCsv, parseTakeoutHistoryJson,
-  ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks
+  ytGetChannel, fetchSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
+  ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks,
+  ytGetWatchMeta, ytGetComments
 } from './features.js';
 import { installSpatialNav, setFocus, focusFirst, getFocused } from './spatial-nav.js';
 
@@ -42,7 +43,7 @@ const defaultStore = {
   theme: 'obsidian', accent: '', corners: 'rounded', density: 'balanced', cards: 'standard', showHero: true, interests: [],
   ecoMode: false, sponsorBlock: true, showChat: true,
   history: [], searchHistory: [], watchLater: [],
-  subscriptions: [], musicPlaylists: [],
+  subscriptions: [], subPrefs: { layout: 'grid', showChips: true, sort: 'latest' }, musicPlaylists: [],
   likedSongs: [], musicHistory: [], twitchFollows: []
 };
 let store = (() => {
@@ -67,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.5.0', localVersionCode: 8, latestVersion: '',
+  localVersion: '1.6.0', localVersionCode: 9, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -481,6 +482,7 @@ function renderChannel() {
         </div>
         <button type="button" class="tv-sub-pill tv-focusable ${subbed ? 'subbed' : ''}" id="ch-sub-btn">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
       </div>
+      ${ch.description ? `<div class="ch-bio-text">${esc(ch.description)}</div>` : ''}
       <div class="chips-row" style="padding:0 22px 16px;margin-bottom:0">
         ${['videos', 'shorts', 'live'].map((t) => `<button type="button" class="chip tv-focusable ${state.channelTab === t ? 'active' : ''}" data-ch-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
       </div>
@@ -940,15 +942,51 @@ function bumpHud(video) {
 async function openYtVideo(videoId, title = '', channel = '') {
   lastFocused = getFocused(); destroyWatchMedia();
   document.getElementById('tv-audio-el')?.pause();
-  state.watchOpen = true; state.watchSource = 'yt';
+  state.watchOpen = true; state.watchSource = 'yt'; state.infoOpen = false;
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
   ov.innerHTML = `<div class="tv-player-area" style="display:flex;align-items:center;justify-content:center"><div class="tv-loading"><div class="tv-spinner"></div>Extracting clean ad-free stream...</div></div>`;
-  store.history = [{ videoId, title, channel, thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120); saveStore();
+  const isGeneric = (x, bad) => !x || bad.includes(String(x).trim().toLowerCase());
+  const cleanTitle = !isGeneric(title, ['youtube video', 'video', 'youtube']) ? title : '';
+  const cleanCh = !isGeneric(channel, ['youtube', 'shorts']) ? channel : '';
   try {
-    const [stream, segs] = await Promise.all([ytGetStream(videoId), store.sponsorBlock ? getSponsorSegments(videoId) : Promise.resolve([])]);
+    const [stream, segs, meta] = await Promise.all([
+      ytGetStream(videoId),
+      store.sponsorBlock ? getSponsorSegments(videoId) : Promise.resolve([]),
+      ytGetWatchMeta(videoId).catch(() => null)
+    ]);
     sbSegs = segs || []; sbSkipped = new Set();
-    state.watchItem = { ...stream, title: stream.title || title, channel: stream.channel || channel };
+    const realTitle = meta?.title || cleanTitle || (!isGeneric(stream.title, ['youtube video']) ? stream.title : 'Video');
+    const realChannel = meta?.channel || cleanCh || (!isGeneric(stream.channel, ['youtube']) ? stream.channel : 'Creator');
+    const realChId = meta?.channelId || stream.channelId || '';
+    store.history = [{ videoId, title: realTitle, channel: realChannel, channelId: realChId, thumbnail: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120); saveStore();
+    state.watchItem = {
+      ...stream, title: realTitle, channel: realChannel, channelId: realChId,
+      avatar: meta?.avatar || stream.avatar || '',
+      subscribersText: meta?.subscribersText || '',
+      viewsText: meta?.viewsText || '',
+      dateText: meta?.dateText || '',
+      description: meta?.description || '',
+      channelBio: '',
+      comments: [],
+      commentsLoading: Boolean(meta?.commentsToken)
+    };
     state.watchQIdx = 0; renderWatch();
+    if (meta?.commentsToken) {
+      ytGetComments(meta.commentsToken).then((cmts) => {
+        if (state.watchItem?.videoId !== videoId) return;
+        state.watchItem.comments = cmts; state.watchItem.commentsLoading = false;
+        const box = document.getElementById('tv-comments-wrap');
+        if (box) box.innerHTML = cmts.length ? cmts.map((c) => `<div class="tv-comment-item"><strong>${esc(c.author)}</strong><span style="color:var(--ct-text-dim);font-size:0.75rem">${esc(c.time)}</span><div style="margin-top:3px;color:var(--ct-text-muted)">${esc(c.text)}</div></div>`).join('') : '<div style="color:var(--ct-text-dim);font-size:0.84rem">No comments available.</div>';
+      });
+    }
+    if (realChId) {
+      ytGetChannel(realChId, 'videos').then((ch) => {
+        if (state.watchItem?.videoId !== videoId || !ch?.description) return;
+        state.watchItem.channelBio = ch.description;
+        const b = document.getElementById('tv-bio-wrap');
+        if (b) { b.style.display = 'block'; b.innerHTML = `<h4>About ${esc(realChannel)}</h4>${esc(ch.description.slice(0, 420))}${ch.description.length > 420 ? '…' : ''}`; }
+      }).catch(() => {});
+    }
   } catch (e) { toast(e.message); closeWatch(); }
 }
 
@@ -1025,7 +1063,7 @@ function renderWatch() {
               <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? 'Ad-Free Active' : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span></span>
             </div>
             <h2 class="tv-hud-title">${esc(s.title)}</h2>
-            <div class="tv-hud-sub">${esc(isTw ? `${s.displayName} · ${s.viewersText}` : s.channel)}</div>
+            <div class="tv-hud-sub">${esc(isTw ? `${s.displayName} · ${s.viewersText}` : [s.channel, s.subscribersText, s.viewsText, s.dateText].filter(Boolean).join(' · '))}</div>
           </div>
         </div>
         <div class="player-controls">
@@ -1042,6 +1080,8 @@ function renderWatch() {
               ` : ''}
             </div>
             <div class="ctrl-right">
+              ${!isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-info">${state.infoOpen ? 'Hide Info' : 'Info & Comments'}</button>` : ''}
+              ${!isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-save">${store.watchLater.some((w) => w.videoId === s.videoId) ? 'Saved ✓' : 'Watch Later'}</button>` : ''}
               ${!isTw && (s.channelId || s.channel) ? `<button type="button" class="p-btn tv-focusable" id="tvw-channel">Channel</button>` : ''}
               ${!isTw && s.channelId ? `<button type="button" class="p-btn ${isSubscribed(s.channelId) ? '' : 'tw'} tv-focusable" id="tvw-sub" style="${isSubscribed(s.channelId) ? '' : 'background:var(--ct-accent);border-color:var(--ct-accent)'}">${isSubscribed(s.channelId) ? 'Subscribed ✓' : 'Subscribe'}</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn ${isFol ? '' : 'tw'} tv-focusable" id="tvw-follow">${isFol ? 'Following ✓' : '+ Follow'}</button>` : ''}
@@ -1052,11 +1092,38 @@ function renderWatch() {
         </div>
       </div>
     </div>
+    ${!isTw ? `<aside class="tv-info-panel ${state.infoOpen ? '' : 'collapsed'}" id="tv-info-panel">
+      <div class="lc-head"><span>Details &amp; Comments</span><button type="button" class="chip tv-focusable" id="tvw-info-x" style="padding:3px 10px;font-size:0.78rem">Close</button></div>
+      <div class="tv-info-scroll">
+        <div class="tv-info-block"><h4>Description</h4>${esc(s.description || 'No description provided.')}</div>
+        <div class="tv-info-block" id="tv-bio-wrap" style="display:${s.channelBio ? 'block' : 'none'}">${s.channelBio ? `<h4>About ${esc(s.channel)}</h4>${esc(s.channelBio.slice(0, 420))}` : ''}</div>
+        <h4 style="margin:4px 0 0;font-size:0.9rem">Comments</h4>
+        <div id="tv-comments-wrap" style="display:flex;flex-direction:column;gap:8px">${s.commentsLoading ? '<div style="color:var(--ct-text-dim);font-size:0.84rem">Loading comments...</div>' : (s.comments?.length ? s.comments.map((c) => `<div class="tv-comment-item"><strong>${esc(c.author)}</strong><span style="color:var(--ct-text-dim);font-size:0.75rem">${esc(c.time)}</span><div style="margin-top:3px;color:var(--ct-text-muted)">${esc(c.text)}</div></div>`).join('') : '<div style="color:var(--ct-text-dim);font-size:0.84rem">No comments available.</div>')}</div>
+      </div>
+    </aside>` : ''}
     ${isTw ? `<aside class="live-chat-panel ${state.chatOpen ? '' : 'collapsed'}" id="tv-chat-panel"><div class="lc-head"><span><span class="live-chat-dot"></span>Twitch Chat</span><span id="tv-chat-status" style="color:var(--ct-text-dim);font-size:0.8rem">Connecting...</span></div><div class="lc-list" id="tv-chat-list"></div></aside>` : ''}
   `;
 
   ov.querySelector('#tvw-back').onclick = closeWatch;
   ov.querySelector('#tvw-home').onclick = () => { closeWatch(); switchTab('home', true); };
+  ov.querySelector('#tvw-info')?.addEventListener('click', (e) => {
+    state.infoOpen = !state.infoOpen;
+    document.getElementById('tv-info-panel')?.classList.toggle('collapsed', !state.infoOpen);
+    e.currentTarget.textContent = state.infoOpen ? 'Hide Info' : 'Info & Comments';
+  });
+  ov.querySelector('#tvw-info-x')?.addEventListener('click', () => {
+    state.infoOpen = false;
+    document.getElementById('tv-info-panel')?.classList.add('collapsed');
+    const b = document.getElementById('tvw-info'); if (b) b.textContent = 'Info & Comments';
+  });
+  ov.querySelector('#tvw-save')?.addEventListener('click', (e) => {
+    const idx = store.watchLater.findIndex((w) => w.videoId === s.videoId);
+    if (idx >= 0) store.watchLater.splice(idx, 1);
+    else store.watchLater.unshift({ videoId: s.videoId, title: s.title, channel: s.channel, channelId: s.channelId, thumbnail: s.thumbnail });
+    saveStore();
+    e.currentTarget.textContent = idx < 0 ? 'Saved ✓' : 'Watch Later';
+    toast(idx < 0 ? 'Saved to Watch Later!' : 'Removed from Watch Later');
+  });
   ov.querySelector('#tvw-channel')?.addEventListener('click', () => { if (!isTw) openChannelPage(s.channelId || s.channel, 'videos'); });
   ov.querySelector('#tvw-sub')?.addEventListener('click', (e) => {
     const now = toggleSub({ channelId: s.channelId, name: s.channel, avatar: s.avatar });
@@ -1172,35 +1239,49 @@ async function loadSubsFeed() {
 function renderSubscriptions() {
   const pane = document.getElementById('pane-subs');
   if (!pane) return;
+  const sp = store.subPrefs || { layout: 'grid', showChips: true, sort: 'latest' };
+  let subs = [...(store.subscriptions || [])];
+  let feed = [...(state.subsFeed || [])];
+  if (sp.sort === 'name') {
+    subs.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    feed.sort((a, b) => String(a.channel || '').localeCompare(String(b.channel || '')));
+  }
   pane.innerHTML = `
     <section class="hero-banner">
       <div>
-        <div class="hero-eyebrow">Subscriptions · Local Mode</div>
+        <div class="hero-eyebrow">YouTube Subscriptions Only · FreeTube &amp; Takeout Ready</div>
         <h1>Your Subscriptions</h1>
-        <p>Your subscribed YouTube creators, latest uploads &amp; followed Twitch streamers.</p>
+        <p>Clean feed strictly from YouTube channels you subscribe to — customizable &amp; ad-free.</p>
       </div>
-      <button type="button" class="chip primary tv-focusable" id="tvs-load-feed">↻ Load Feed</button>
+      <button type="button" class="chip primary tv-focusable" id="tvs-load-feed">↻ Refresh Feed</button>
     </section>
     <div class="chips-row">
-      <label class="tv-file-label primary tv-focusable" tabindex="0">Import Subs (.csv)<input type="file" id="tvs-imp-csv" accept=".csv,.txt"></label>
+      <button type="button" class="chip tv-focusable ${sp.layout === 'grid' ? 'active' : ''}" data-sp-lay="grid">Grid</button>
+      <button type="button" class="chip tv-focusable ${sp.layout === 'list' ? 'active' : ''}" data-sp-lay="list">List</button>
+      <button type="button" class="chip tv-focusable ${sp.sort === 'latest' ? 'active' : ''}" data-sp-sort="latest">Latest</button>
+      <button type="button" class="chip tv-focusable ${sp.sort === 'name' ? 'active' : ''}" data-sp-sort="name">A–Z</button>
+      <button type="button" class="chip tv-focusable ${sp.showChips !== false ? 'active' : ''}" id="tvsp-tog-chips">Channels Bar</button>
+      <label class="tv-file-label primary tv-focusable" tabindex="0">Import CSV / FreeTube / OPML<input type="file" id="tvs-imp-csv" accept=".csv,.txt,.json,.db,.opml,.xml"></label>
     </div>
     <form class="tv-search-row" id="tvs-add-ch-form">
       <input type="text" class="tv-input tv-focusable" id="tvs-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
-      <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Add Channel</button>
+      <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Subscribe</button>
     </form>
-    ${(store.subscriptions || []).length ? `<div class="chips-row">${store.subscriptions.slice(0, 40).map((s) => `<button type="button" class="chip tv-focusable" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:12px;font-size:0.9rem">Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
-    ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="tv-sec-title">Latest Uploads</div><div class="video-grid">${state.subsFeed.map(ytCardHtml).join('')}</div>` : ''}
-    <div class="tv-sec-title">Followed Twitch (${store.twitchFollows.length})</div>
-    ${store.twitchFollows.length ? `<div class="chips-row">${store.twitchFollows.map((f) => `<button type="button" class="chip tv-focusable" data-sub-tw="${esc(f.login)}">● ${esc(f.displayName)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);font-size:0.9rem">Follow streamers on the Twitch tab.</div>`}
+    ${sp.showChips !== false ? (subs.length ? `<div class="chips-row">${subs.slice(0, 40).map((s) => `<button type="button" class="chip tv-focusable" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:12px;font-size:0.9rem">Subscribe on any YouTube video/channel, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
+    ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : feed.length ? `<div class="tv-sec-title">Latest Uploads</div><div class="${sp.layout === 'list' ? 'tv-subs-list' : 'video-grid'}">${feed.map(ytCardHtml).join('')}</div>` : ''}
   `;
+  const saveSP = (patch) => { store.subPrefs = { ...sp, ...patch }; saveStore(); renderSubscriptions(); };
   pane.querySelector('#tvs-load-feed')?.addEventListener('click', loadSubsFeed);
+  pane.querySelectorAll('[data-sp-lay]').forEach((b) => b.onclick = () => saveSP({ layout: b.dataset.spLay }));
+  pane.querySelectorAll('[data-sp-sort]').forEach((b) => b.onclick = () => saveSP({ sort: b.dataset.spSort }));
+  pane.querySelector('#tvsp-tog-chips')?.addEventListener('click', () => saveSP({ showChips: sp.showChips === false }));
   pane.querySelector('#tvs-imp-csv')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
-    const imported = parseTakeoutSubsCsv(await f.text());
+    const imported = parseAnySubsFile(await f.text(), f.name);
     const seen = new Set((store.subscriptions || []).map((s) => s.channelId));
     const fresh = imported.filter((s) => !seen.has(s.channelId));
     store.subscriptions = [...fresh, ...(store.subscriptions || [])];
-    saveStore(); renderSidebarSubs(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderSubscriptions();
+    saveStore(); renderSidebarSubs(); toast(`Imported ${fresh.length} YouTube channels (${store.subscriptions.length} total)!`); renderSubscriptions();
   });
   pane.querySelector('#tvs-add-ch-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1213,7 +1294,6 @@ function renderSubscriptions() {
     } catch (err) { toast(err.message); }
   });
   pane.querySelectorAll('[data-sub-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.subCh, 'videos'));
-  pane.querySelectorAll('[data-sub-tw]').forEach((b) => b.onclick = () => openTwitchStream(b.dataset.subTw));
   bindYtCards(pane);
 }
 

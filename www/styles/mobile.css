@@ -884,6 +884,34 @@ html, body {
 .m-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .m-modal-head h3 { margin: 0; font-size: 1rem; font-weight: 800; }
 
+/* Enhanced Watch Page — Clean SVG Buttons, Description, Bio & Comments */
+.m-pbtn svg, .m-pill-btn svg, .m-btn svg { width: 16px; height: 16px; display: block; flex-shrink: 0; }
+.m-pbtn { gap: 4px; }
+.m-desc-box {
+  margin: 10px 12px 0; padding: 12px 14px; border-radius: var(--ct-radius);
+  background: var(--ct-surface); border: 1px solid var(--ct-border);
+  font-size: 0.84rem; line-height: 1.48; color: var(--ct-text);
+}
+.m-desc-meta { font-weight: 700; font-size: 0.8rem; color: var(--ct-text-muted); margin-bottom: 6px; }
+.m-desc-text { white-space: pre-wrap; word-break: break-word; color: var(--ct-text-muted); }
+.m-desc-text.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.m-bio-box {
+  margin: 8px 12px 0; padding: 11px 14px; border-radius: var(--ct-radius);
+  background: var(--ct-surface); border: 1px solid var(--ct-border);
+  font-size: 0.8rem; line-height: 1.42; color: var(--ct-text-muted);
+}
+.m-comment-list { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 16px; }
+.m-comment-row {
+  display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--ct-radius);
+  background: var(--ct-surface); border: 1px solid var(--ct-border);
+}
+.m-comment-body { flex: 1; min-width: 0; font-size: 0.82rem; line-height: 1.4; }
+.m-comment-head { font-size: 0.76rem; color: var(--ct-text-dim); margin-bottom: 3px; }
+.m-comment-head strong { color: var(--ct-text); margin-right: 6px; }
+.m-subs-list .m-card { flex-direction: row; align-items: center; }
+.m-subs-list .m-thumb { width: 148px; min-width: 148px; }
+.m-subs-list.m-grid { grid-template-columns: 1fr !important; }
+
 /* Android Tablet / Wide Screen Desktop-Style Layout! */
 @media (min-width: 768px) {
   .m-shell {

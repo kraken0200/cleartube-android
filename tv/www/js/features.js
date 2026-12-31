@@ -438,3 +438,142 @@ export async function hydrateMusicTracks(tracks = [], maxCount = 60) {
   }
   return tracks;
 }
+
+// ---------------- Enhanced Watch Metadata (Title, Channel, Description, Bio & Comments) ----------------
+function findCommentsToken(node) {
+  if (!node || typeof node !== 'object') return null;
+  if (node.itemSectionRenderer?.targetId === 'comments-section') {
+    const m = JSON.stringify(node).match(/"token":"([^"]{20,})"/);
+    return m ? m[1] : null;
+  }
+  if (Array.isArray(node)) {
+    for (const x of node) { const t = findCommentsToken(x); if (t) return t; }
+    return null;
+  }
+  for (const k of Object.keys(node)) {
+    const t = findCommentsToken(node[k]);
+    if (t) return t;
+  }
+  return null;
+}
+
+export async function ytGetComments(continuationToken) {
+  if (!continuationToken) return [];
+  try {
+    const c = await postJson('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+      context: YT_CTX,
+      continuation: continuationToken
+    });
+    const out = [];
+    const muts = c?.frameworkUpdates?.entityBatchUpdate?.mutations || [];
+    for (const m of muts) {
+      const p = m?.payload?.commentEntityPayload;
+      if (!p?.properties?.content?.content) continue;
+      out.push({
+        author: p.author?.displayName || 'Viewer',
+        avatar: p.author?.avatarThumbnailUrl || '',
+        text: p.properties.content.content,
+        likes: String(p.toolbar?.likeCountNotliked || '').trim(),
+        time: p.properties?.publishedTime || ''
+      });
+    }
+    if (!out.length) {
+      const walkLegacy = (n) => {
+        if (!n || typeof n !== 'object') return;
+        if (n.commentRenderer) {
+          const r = n.commentRenderer;
+          out.push({
+            author: runs(r.authorText) || 'Viewer',
+            avatar: r.authorThumbnail?.thumbnails?.slice(-1)[0]?.url || '',
+            text: runs(r.contentText),
+            likes: runs(r.voteCount),
+            time: runs(r.publishedTimeText)
+          });
+          return;
+        }
+        if (Array.isArray(n)) n.forEach(walkLegacy);
+        else Object.values(n).forEach(walkLegacy);
+      };
+      walkLegacy(c);
+    }
+    return out.slice(0, 30);
+  } catch { return []; }
+}
+
+export async function ytGetWatchMeta(videoId) {
+  const next = await postJson('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
+    context: YT_CTX,
+    videoId
+  });
+  const res = next?.contents?.twoColumnWatchNextResults?.results?.results?.contents || [];
+  const pri = res.find((x) => x.videoPrimaryInfoRenderer)?.videoPrimaryInfoRenderer || {};
+  const sec = res.find((x) => x.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer || {};
+  const owner = sec?.owner?.videoOwnerRenderer || {};
+  const channelId = owner?.navigationEndpoint?.browseEndpoint?.browseId || '';
+  return {
+    title: runs(pri.title) || '',
+    viewsText: pri?.viewCount?.videoViewCountRenderer?.viewCount?.simpleText
+      || runs(pri?.viewCount?.videoViewCountRenderer?.shortViewCountText) || '',
+    dateText: pri?.dateText?.simpleText || runs(pri?.relativeDateText) || '',
+    channel: runs(owner.title) || '',
+    channelId,
+    avatar: owner?.thumbnail?.thumbnails?.slice(-1)[0]?.url || '',
+    subscribersText: owner?.subscriberCountText?.simpleText || runs(owner?.subscriberCountText) || '',
+    description: sec?.attributedDescription?.content || runs(sec?.description) || '',
+    commentsToken: findCommentsToken(next),
+    channelBio: ''
+  };
+}
+
+// ---------------- Universal Subs Importer (Takeout CSV, FreeTube .db/.json & OPML) ----------------
+export function parseAnySubsFile(rawText, fileName = '') {
+  const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+  const lower = String(fileName || '').toLowerCase();
+  if (!text) return [];
+  if (lower.endsWith('.opml') || text.startsWith('<?xml') || text.includes('<opml')) {
+    const out = [], seen = new Set();
+    const re = /<outline[^>]*>/gi;
+    let m;
+    while ((m = re.exec(text))) {
+      const tag = m[0];
+      const name = (tag.match(/(?:text|title)="([^"]+)"/i) || [])[1] || '';
+      const xmlUrl = (tag.match(/xmlUrl="([^"]+)"/i) || [])[1] || '';
+      const cid = (xmlUrl.match(/channel_id=(UC[\w-]{20,})/) || [])[1] || '';
+      if (cid && !seen.has(cid)) {
+        seen.add(cid);
+        out.push({ channelId: cid, name: name || cid, avatar: '', url: `https://www.youtube.com/channel/${cid}`, addedAt: new Date().toISOString() });
+      }
+    }
+    if (out.length) return out;
+  }
+  if (lower.endsWith('.db') || lower.endsWith('.json') || text.startsWith('{') || text.startsWith('[')) {
+    const out = [], seen = new Set();
+    const addObj = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.subscriptions)) { obj.subscriptions.forEach(addObj); return; }
+      const cid = String(obj.id || obj.channelId || '').trim();
+      if (/^UC[\w-]{20,}$/.test(cid) && !seen.has(cid)) {
+        seen.add(cid);
+        out.push({
+          channelId: cid,
+          name: String(obj.name || obj.title || cid).trim(),
+          avatar: String(obj.thumbnail || obj.avatar || '').trim(),
+          url: `https://www.youtube.com/channel/${cid}`,
+          addedAt: new Date().toISOString()
+        });
+      }
+    };
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) parsed.forEach(addObj); else addObj(parsed);
+    } catch {
+      for (const line of text.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t) continue;
+        try { addObj(JSON.parse(t)); } catch {}
+      }
+    }
+    if (out.length) return out;
+  }
+  return parseTakeoutSubsCsv(text);
+}

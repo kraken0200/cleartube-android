@@ -4,9 +4,24 @@ import {
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 import {
-  ytGetChannel, fetchSubscribedFeed, parseTakeoutSubsCsv, parseTakeoutHistoryJson,
-  ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks
+  ytGetChannel, fetchSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
+  ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks,
+  ytGetWatchMeta, ytGetComments
 } from './features.js';
+
+const M_ICONS = {
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19 7 5"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
+  rew: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>',
+  fwd: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>',
+  vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>',
+  fs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+  save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>'
+};
 
 const STORE_KEY = 'ct_mobile_store_v1';
 const THEMES = ['obsidian', 'midnight', 'violet', 'emerald', 'sunset', 'frost'];
@@ -29,6 +44,8 @@ const defaultStore = {
   searchHistory: [],
   watchLater: [],
   subscriptions: [],
+  subPrefs: { layout: 'grid', showChips: true, sort: 'latest', activeGroup: '' },
+  subGroups: [],
   musicPlaylists: [],
   likedSongs: [],
   musicHistory: [],
@@ -95,8 +112,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.7.0',
-  localVersionCode: 9,
+  localVersion: '1.8.0',
+  localVersionCode: 10,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -469,6 +486,7 @@ function renderChannel() {
         </div>
         <button type="button" class="m-btn ${subbed ? '' : 'primary'}" id="ch-sub-btn">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
       </div>
+      ${ch.description ? `<div class="m-card-meta" style="padding:0 14px 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(ch.description)}</div>` : ''}
       <div class="m-chips" style="padding:0 12px 10px">
         ${['videos', 'shorts', 'live'].map((t) => `<button type="button" class="m-chip ${state.channelTab === t ? 'active' : ''}" data-ch-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
       </div>
@@ -1064,30 +1082,91 @@ async function openYtVideo(videoId, title = '', channel = '') {
   document.getElementById('m-audio-el')?.pause();
   switchTab('watch');
   const pane = document.getElementById('pane-watch');
-  pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">← Back</button><button type="button" class="m-pill-btn" id="w-home">Home</button><span class="m-ad-pill">Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Extracting clean ad-free stream...</div>`;
+  pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button><button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button><span class="m-ad-pill">Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Extracting clean ad-free stream...</div>`;
   pane.querySelector('#w-back').onclick = goBack;
   pane.querySelector('#w-home').onclick = goHome;
 
-  // Save to local watch history
-  store.history = [{ videoId, title, channel, thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120);
-  saveStore();
+  const isGeneric = (x, bad) => !x || bad.includes(String(x).trim().toLowerCase());
+  const cleanTitle = !isGeneric(title, ['youtube video', 'video', 'youtube']) ? title : '';
+  const cleanCh = !isGeneric(channel, ['youtube', 'shorts']) ? channel : '';
 
   try {
-    const [stream, segs] = await Promise.all([
+    const [stream, segs, meta] = await Promise.all([
       ytGetStream(videoId),
-      store.sponsorBlock ? getSponsorSegments(videoId) : Promise.resolve([])
+      store.sponsorBlock ? getSponsorSegments(videoId) : Promise.resolve([]),
+      ytGetWatchMeta(videoId).catch(() => null)
     ]);
     sbSegs = segs || [];
     sbSkipped = new Set();
-    state.watchItem = { ...stream, title: stream.title || title, channel: stream.channel || channel };
+
+    const realTitle = meta?.title || cleanTitle || (!isGeneric(stream.title, ['youtube video']) ? stream.title : 'Video');
+    const realChannel = meta?.channel || cleanCh || (!isGeneric(stream.channel, ['youtube']) ? stream.channel : 'Creator');
+    const realChId = meta?.channelId || stream.channelId || '';
+
+    store.history = [{
+      videoId, title: realTitle, channel: realChannel, channelId: realChId,
+      thumbnail: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`
+    }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120);
+    saveStore();
+
+    state.watchItem = {
+      ...stream,
+      title: realTitle,
+      channel: realChannel,
+      channelId: realChId,
+      avatar: meta?.avatar || stream.avatar || '',
+      subscribersText: meta?.subscribersText || '',
+      viewsText: meta?.viewsText || '',
+      dateText: meta?.dateText || '',
+      description: meta?.description || '',
+      channelBio: '',
+      comments: [],
+      commentsLoading: Boolean(meta?.commentsToken),
+      descExpanded: false
+    };
     state.watchSource = 'yt';
     const qList = stream.qualities || [];
     const ecoIdx = store.ecoMode ? qList.findIndex((q) => (q.height || 9999) <= 480) : -1;
     state.watchQualityIdx = ecoIdx >= 0 ? ecoIdx : (store.ecoMode && qList.length ? qList.length - 1 : 0);
     renderWatch();
+
+    // Load comments & channel bio asynchronously without blocking playback!
+    if (meta?.commentsToken) {
+      ytGetComments(meta.commentsToken).then((cmts) => {
+        if (state.watchItem?.videoId !== videoId) return;
+        state.watchItem.comments = cmts;
+        state.watchItem.commentsLoading = false;
+        const box = document.getElementById('w-comments-wrap');
+        if (box) box.innerHTML = renderCommentsHtml(cmts);
+      });
+    }
+    if (realChId) {
+      ytGetChannel(realChId, 'videos').then((ch) => {
+        if (state.watchItem?.videoId !== videoId || !ch?.description) return;
+        state.watchItem.channelBio = ch.description;
+        const bio = document.getElementById('w-bio-wrap');
+        if (bio) {
+          bio.style.display = 'block';
+          bio.innerHTML = `<strong style="color:var(--ct-text);display:block;margin-bottom:4px">About ${esc(realChannel)}</strong>${esc(ch.description.slice(0, 420))}${ch.description.length > 420 ? '…' : ''}`;
+        }
+      }).catch(() => {});
+    }
   } catch (e) {
     pane.innerHTML += `<div class="m-loading">Error: ${esc(e.message)}</div>`;
   }
+}
+
+function renderCommentsHtml(comments = []) {
+  if (!comments.length) return `<div class="m-card-meta" style="padding:0 12px 14px">No comments available.</div>`;
+  return `<div class="m-comment-list">${comments.map((c) => `
+    <div class="m-comment-row">
+      ${avHtml(c.avatar, c.author)}
+      <div class="m-comment-body">
+        <div class="m-comment-head"><strong>${esc(c.author)}</strong>${esc(c.time)}</div>
+        <div>${esc(c.text)}</div>
+        ${c.likes ? `<div class="m-card-meta" style="margin-top:4px">${esc(c.likes)} likes</div>` : ''}
+      </div>
+    </div>`).join('')}</div>`;
 }
 
 async function openTwitchStream(loginOrUrl) {
@@ -1168,8 +1247,8 @@ function renderWatch() {
 
   pane.innerHTML = `
     <div class="m-player-nav">
-      <button type="button" class="m-pill-btn" id="w-back">← Back</button>
-      <button type="button" class="m-pill-btn" id="w-home">Home</button>
+      <button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button>
+      <button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button>
       <span class="m-ad-pill" id="w-ad-pill">${isTw ? 'Twitch Ad-Free' : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span>
     </div>
     <div class="m-player-box">
@@ -1183,15 +1262,15 @@ function renderWatch() {
             </div>
           </div>
           <div class="m-ctrl-row">
-            <button type="button" class="m-pbtn" id="w-play">⏸</button>
-            <button type="button" class="m-pbtn" id="w-rew">-10s</button>
-            <button type="button" class="m-pbtn" id="w-fwd">+10s</button>
-            <button type="button" class="m-pbtn" id="w-mute">🔊</button>
+            <button type="button" class="m-pbtn" id="w-play" aria-label="Play/Pause">${M_ICONS.pause}</button>
+            <button type="button" class="m-pbtn" id="w-rew" aria-label="Back 10s">${M_ICONS.rew}<span>10s</span></button>
+            <button type="button" class="m-pbtn" id="w-fwd" aria-label="Forward 10s"><span>10s</span>${M_ICONS.fwd}</button>
+            <button type="button" class="m-pbtn" id="w-mute" aria-label="Mute">${M_ICONS.vol}</button>
             ${s.isLive
               ? `<button type="button" class="m-live-btn" id="w-live">● LIVE</button>`
               : `<span style="font-size:0.7rem;color:#fff" id="w-time">0:00</span>`}
             ${s.qualities?.length > 1 ? `<select class="m-q-sel" id="w-q">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>${esc(q.label)}</option>`).join('')}</select>` : ''}
-            <button type="button" class="m-pbtn" id="w-fs">⛶</button>
+            <button type="button" class="m-pbtn" id="w-fs" aria-label="Fullscreen">${M_ICONS.fs}</button>
           </div>
         </div>`}
     </div>
@@ -1200,18 +1279,28 @@ function renderWatch() {
       <div class="m-watch-ch-row">
         <button type="button" class="m-ch-link" id="w-open-ch">${avHtml(s.avatar, isTw ? s.displayName : s.channel, isTw)}</button>
         <div style="flex:1;min-width:0">
-          <button type="button" class="m-ch-link" id="w-open-ch-name" style="font-weight:700;font-size:0.9rem">${esc(isTw ? s.displayName : s.channel)}</button>
-          <div class="m-card-meta">${esc(isTw ? `${s.viewersText}${s.game ? ` · ${s.game}` : ''}` : (s.isLive ? 'LIVE' : 'Ad-Free Stream'))}</div>
+          <button type="button" class="m-ch-link" id="w-open-ch-name" style="font-weight:700;font-size:0.92rem">${esc(isTw ? s.displayName : s.channel)}</button>
+          <div class="m-card-meta">${esc(isTw ? `${s.viewersText}${s.game ? ` · ${s.game}` : ''}` : [s.subscribersText, s.isLive ? 'LIVE' : ''].filter(Boolean).join(' · ') || 'YouTube Creator')}</div>
         </div>
         ${!isTw && s.channelId ? `<button type="button" class="m-sub-pill ${isSubscribed(s.channelId) ? 'subbed' : ''}" id="w-sub-btn">${isSubscribed(s.channelId) ? 'Subscribed ✓' : 'Subscribe'}</button>` : ''}
       </div>
       <div class="m-watch-actions">
         ${isTw
           ? `<button type="button" class="m-btn ${isFollowed ? '' : 'tw'}" id="w-follow">${isFollowed ? 'Following ✓' : 'Follow'}</button>`
-          : `<button type="button" class="m-btn ${isSaved ? '' : 'primary'}" id="w-save">${isSaved ? 'Saved ✓' : 'Save Watch Later'}</button>`}
-        <button type="button" class="m-btn" id="w-share">Share</button>
+          : `<button type="button" class="m-btn ${isSaved ? '' : 'primary'}" id="w-save">${M_ICONS.save}<span>${isSaved ? 'Saved' : 'Watch Later'}</span></button>`}
+        <button type="button" class="m-btn" id="w-share">${M_ICONS.share}<span>Share</span></button>
       </div>
     </div>
+    ${!isTw ? `
+      <div class="m-desc-box">
+        <div class="m-desc-meta">${[s.viewsText, s.dateText].filter(Boolean).map(esc).join(' · ') || 'Description'}</div>
+        <div class="m-desc-text ${s.descExpanded ? '' : 'clamped'}" id="w-desc-txt">${esc(s.description || 'No description provided.')}</div>
+        ${s.description && s.description.length > 160 ? `<button type="button" class="m-pill-btn" id="w-desc-tog" style="margin-top:8px;height:26px">${s.descExpanded ? 'Show less' : 'Show more'}</button>` : ''}
+      </div>
+      <div class="m-bio-box" id="w-bio-wrap" style="display:${s.channelBio ? 'block' : 'none'}">${s.channelBio ? `<strong style="color:var(--ct-text);display:block;margin-bottom:4px">About ${esc(s.channel)}</strong>${esc(s.channelBio.slice(0, 420))}${s.channelBio.length > 420 ? '…' : ''}` : ''}</div>
+      <div style="padding:0 12px"><div class="m-sec-head"><span>Comments${s.comments?.length ? ` (${s.comments.length})` : ''}</span></div></div>
+      <div id="w-comments-wrap">${s.commentsLoading ? `<div class="m-card-meta" style="padding:0 12px 12px">Loading comments...</div>` : renderCommentsHtml(s.comments || [])}</div>
+    ` : ''}
     ${isTw
       ? `<div class="m-chat-box"><div class="m-chat-head"><span>● Twitch Chat</span><span id="w-chat-status" style="color:var(--ct-text-dim)">Connecting...</span></div><div class="m-chat-list" id="w-chat-list"></div></div>`
       : state.homeVideos.length ? `<div style="padding:0 12px"><div class="m-sec-head"><span>Up Next</span></div><div class="m-grid">${state.homeVideos.filter((v) => v.videoId !== s.videoId).slice(0, 6).map((v) => `<article class="m-card" data-up-yt="${esc(v.videoId)}" data-up-t="${esc(v.title)}" data-up-c="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" style="width:96px;height:54px" alt="" loading="lazy" decoding="async"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div></div>` : ''}
@@ -1240,6 +1329,11 @@ function renderWatch() {
     toast('Link copied!');
   });
   pane.querySelectorAll('[data-up-yt]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.upYt, el.dataset.upT, el.dataset.upC)));
+  pane.querySelector('#w-desc-tog')?.addEventListener('click', (e) => {
+    s.descExpanded = !s.descExpanded;
+    document.getElementById('w-desc-txt')?.classList.toggle('clamped', !s.descExpanded);
+    e.currentTarget.textContent = s.descExpanded ? 'Show less' : 'Show more';
+  });
   pane.querySelector('#w-save')?.addEventListener('click', () => {
     const idx = store.watchLater.findIndex((w) => w.videoId === s.videoId);
     if (idx >= 0) store.watchLater.splice(idx, 1);
@@ -1287,7 +1381,7 @@ function renderWatch() {
 
   const sync = () => {
     const pb = document.getElementById('w-play');
-    if (pb) pb.textContent = video.paused ? '▶' : '⏸';
+    if (pb) pb.innerHTML = video.paused ? M_ICONS.play : M_ICONS.pause;
     const fill = document.getElementById('w-fill');
     const knob = document.getElementById('w-knob');
     if (s.isLive) {
@@ -1336,7 +1430,7 @@ function renderWatch() {
   pane.querySelector('#w-fwd').onclick = () => seekDelta(10);
   pane.querySelector('#w-mute')?.addEventListener('click', (e) => {
     video.muted = !video.muted;
-    e.currentTarget.textContent = video.muted ? '🔇' : '🔊';
+    e.currentTarget.innerHTML = video.muted ? M_ICONS.mute : M_ICONS.vol;
   });
   // Auto-hide controls after 3.5s while playing; tap video to reveal
   const ctrlEl = pane.querySelector('.m-player-controls');
@@ -1398,33 +1492,63 @@ async function loadSubsFeed() {
 function renderSubscriptions() {
   const pane = document.getElementById('pane-subs');
   if (!pane) return;
+  const sp = store.subPrefs || { layout: 'grid', showChips: true, sort: 'latest', activeGroup: '' };
+  const groups = store.subGroups || [];
+  let subs = [...(store.subscriptions || [])];
+  if (sp.sort === 'name') subs.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  let feed = [...(state.subsFeed || [])];
+  if (sp.activeGroup) {
+    const g = groups.find((x) => x.name === sp.activeGroup);
+    if (g) {
+      const ids = new Set(g.channelIds || []);
+      subs = subs.filter((s) => ids.has(s.channelId));
+      feed = feed.filter((v) => ids.has(v.channelId));
+    }
+  }
+  if (sp.sort === 'name') feed.sort((a, b) => String(a.channel || '').localeCompare(String(b.channel || '')));
+
   pane.innerHTML = `
     <div class="m-hero">
-      <div class="m-hero-eyebrow">Subscriptions · Local Account</div>
+      <div class="m-hero-eyebrow">YouTube Subscriptions Only · FreeTube &amp; Takeout Ready</div>
       <h1>Your Subscriptions</h1>
-      <p>Your subscribed YouTube creators, latest uploads &amp; followed Twitch streamers.</p>
+      <p>Ad-free feed strictly from YouTube channels you subscribe to — zero clutter.</p>
     </div>
-    <div class="m-sec-head" style="margin-top:0"><span>YouTube Channels (${(store.subscriptions || []).length})</span><button type="button" class="m-pill-btn primary" id="sub-load-feed">↻ Load Feed</button></div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <label class="m-file-label primary">Import Subs (.csv)<input type="file" id="sub-imp-csv" accept=".csv,.txt"></label>
+    <div class="m-sec-head" style="margin-top:0">
+      <span>YouTube Channels (${subs.length})</span>
+      <button type="button" class="m-pill-btn primary" id="sub-load-feed">Refresh Feed</button>
     </div>
+    <div class="m-chips" style="padding-bottom:6px">
+      <button type="button" class="m-chip ${sp.layout === 'grid' ? 'active' : ''}" data-sp-lay="grid">Grid</button>
+      <button type="button" class="m-chip ${sp.layout === 'list' ? 'active' : ''}" data-sp-lay="list">List</button>
+      <button type="button" class="m-chip ${sp.sort === 'latest' ? 'active' : ''}" data-sp-sort="latest">Latest</button>
+      <button type="button" class="m-chip ${sp.sort === 'name' ? 'active' : ''}" data-sp-sort="name">A–Z</button>
+      <button type="button" class="m-chip ${sp.showChips !== false ? 'active' : ''}" id="sp-tog-chips">Channels Bar</button>
+      <label class="m-file-label primary" style="padding:6px 12px;font-size:0.74rem">Import CSV / FreeTube / OPML<input type="file" id="sub-imp-csv" accept=".csv,.txt,.json,.db,.opml,.xml"></label>
+    </div>
+    ${groups.length ? `<div class="m-chips" style="padding-bottom:6px">
+      <button type="button" class="m-chip ${!sp.activeGroup ? 'active' : ''}" data-sp-grp="">All Subs</button>
+      ${groups.map((g) => `<button type="button" class="m-chip ${sp.activeGroup === g.name ? 'active' : ''}" data-sp-grp="${esc(g.name)}">${esc(g.name)}</button>`).join('')}
+    </div>` : ''}
     <form class="m-search-form" id="sub-add-ch-form" style="margin-bottom:10px;height:36px">
-      <input type="text" id="sub-add-ch-inp" placeholder="Add channel by @handle or URL...">
-      <button type="submit" class="m-pill-btn primary" style="height:26px">Add</button>
+      <input type="text" id="sub-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
+      <button type="submit" class="m-pill-btn primary" style="height:26px">Subscribe</button>
     </form>
-    ${(store.subscriptions || []).length ? `<div class="m-chips">${store.subscriptions.slice(0, 40).map((s) => `<button type="button" class="m-chip" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Tap Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
-    ${state.subsFeedLoading ? `<div class="m-loading"><div class="m-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="m-sec-head"><span>Latest Uploads</span></div><div class="m-grid" style="margin-bottom:14px">${state.subsFeed.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : ''}
-    <div class="m-sec-head"><span>Followed Twitch (${store.twitchFollows.length})</span></div>
-    ${store.twitchFollows.length ? `<div class="m-chips">${store.twitchFollows.map((f) => `<button type="button" class="m-chip" data-sub-tw="${esc(f.login)}">● ${esc(f.displayName)}</button>`).join('')}</div>` : `<div class="m-card-meta">Follow streamers on the Twitch tab.</div>`}
+    ${sp.showChips !== false ? (subs.length ? `<div class="m-chips">${subs.slice(0, 40).map((s) => `<button type="button" class="m-chip" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Subscribe to any YouTuber, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
+    ${state.subsFeedLoading ? `<div class="m-loading"><div class="m-spinner"></div>Loading latest uploads...</div>` : feed.length ? `<div class="m-sec-head"><span>Latest Uploads</span></div><div class="m-grid ${sp.layout === 'list' ? 'm-subs-list' : ''}" style="margin-bottom:14px">${feed.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${v.age ? ` · ${esc(v.age)}` : ''}</div></div></div></article>`).join('')}</div>` : ''}
   `;
+  const saveSP = (patch) => { store.subPrefs = { ...sp, ...patch }; saveStore(); renderSubscriptions(); };
   pane.querySelector('#sub-load-feed')?.addEventListener('click', loadSubsFeed);
+  pane.querySelectorAll('[data-sp-lay]').forEach((b) => b.onclick = () => saveSP({ layout: b.dataset.spLay }));
+  pane.querySelectorAll('[data-sp-sort]').forEach((b) => b.onclick = () => saveSP({ sort: b.dataset.spSort }));
+  pane.querySelector('#sp-tog-chips')?.addEventListener('click', () => saveSP({ showChips: sp.showChips === false }));
+  pane.querySelectorAll('[data-sp-grp]').forEach((b) => b.onclick = () => saveSP({ activeGroup: b.dataset.spGrp }));
   pane.querySelector('#sub-imp-csv')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
-    const imported = parseTakeoutSubsCsv(await f.text());
+    const imported = parseAnySubsFile(await f.text(), f.name);
     const seen = new Set((store.subscriptions || []).map((s) => s.channelId));
     const fresh = imported.filter((s) => !seen.has(s.channelId));
     store.subscriptions = [...fresh, ...(store.subscriptions || [])];
-    saveStore(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderSubscriptions();
+    saveStore(); toast(`Imported ${fresh.length} YouTube channels (${store.subscriptions.length} total)!`); renderSubscriptions();
   });
   pane.querySelector('#sub-add-ch-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1437,7 +1561,6 @@ function renderSubscriptions() {
     } catch (err) { toast(err.message); }
   });
   pane.querySelectorAll('[data-sub-ch]').forEach((b) => b.addEventListener('click', () => openChannelPage(b.dataset.subCh)));
-  pane.querySelectorAll('[data-sub-tw]').forEach((b) => b.addEventListener('click', () => openTwitchStream(b.dataset.subTw)));
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
 }
 
