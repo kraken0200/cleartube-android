@@ -46,16 +46,31 @@ jobs:
           npm install
           npx cap sync android
 
-      - name: Build Android Phone APK
+      - name: Build Android Phone APK (Consistent Signing)
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$PWD/release.jks"
+            export ANDROID_KEYSTORE_PATH="$PWD/release.jks"
+            echo "Signing with permanent release keystore!"
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../ClearTube-Android.apk
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — building debug APK (random key per build)."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../ClearTube-Android.apk
+          fi
+          ls -lh ../ClearTube-Android.apk
 
-      - name: Copy Phone APK
-        run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk ClearTube-Android.apk
-          ls -lh ClearTube-Android.apk
+      - name: Cleanup temp keystore
+        if: always()
+        run: rm -f android/release.jks
 
       - name: Upload Phone APK Artifact
         uses: actions/upload-artifact@v4
@@ -101,17 +116,33 @@ jobs:
           npm install
           npx cap sync android
 
-      - name: Build TV APK
+      - name: Build TV APK (Consistent Signing)
         working-directory: tv/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$PWD/release.jks"
+            export ANDROID_KEYSTORE_PATH="$PWD/release.jks"
+            echo "Signing TV APKs with permanent release keystore!"
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../../ClearTube-GoogleTV.apk
+            cp app/build/outputs/apk/release/app-release.apk ../../ClearTube-Firestick.apk
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — building debug APK (random key per build)."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../../ClearTube-GoogleTV.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../../ClearTube-Firestick.apk
+          fi
+          ls -lh ../../ClearTube-GoogleTV.apk ../../ClearTube-Firestick.apk
 
-      - name: Copy TV APKs (Google TV + Firestick)
-        run: |
-          cp tv/android/app/build/outputs/apk/debug/app-debug.apk ClearTube-GoogleTV.apk
-          cp tv/android/app/build/outputs/apk/debug/app-debug.apk ClearTube-Firestick.apk
-          ls -lh ClearTube-GoogleTV.apk ClearTube-Firestick.apk
+      - name: Cleanup temp keystore
+        if: always()
+        run: rm -f tv/android/release.jks
 
       - name: Upload Google TV APK Artifact
         uses: actions/upload-artifact@v4
