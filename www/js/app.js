@@ -95,8 +95,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.6.0',
-  localVersionCode: 8,
+  localVersion: '1.7.0',
+  localVersionCode: 9,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -249,6 +249,10 @@ function switchTab(tab, push = true) {
   if (tab === 'shorts' && !state.shortsVideos.length) loadShorts();
   if (tab === 'music' && !state.musicTracks.length) { renderMusic(); loadMusic('popular music hits', false); }
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
+  if (tab === 'subs') {
+    renderSubscriptions();
+    if ((store.subscriptions || []).length && !state.subsFeed.length && !state.subsFeedLoading) loadSubsFeed();
+  }
   if (tab === 'library') renderLibrary();
   if (tab === 'settings') renderSettings();
 }
@@ -367,18 +371,30 @@ async function searchHome(query) {
 }
 
 // ---------------- SHORTS ----------------
-async function loadShorts() {
+async function loadShorts(forceNew = false) {
   const pane = document.getElementById('pane-shorts');
   pane.innerHTML = `<div class="m-loading"><div class="m-spinner"></div>Loading Shorts...</div>`;
   try {
     const rec = getRecommendedQueries(store);
-    const q = rec.personalized ? `${rec.basis[0]} shorts` : 'youtube shorts trending';
-    state.shortsVideos = await ytSearch(q, { type: 'short', limit: 24 });
-    pane.innerHTML = `<div class="m-shorts-grid">${state.shortsVideos.map((v) => `
-      <div class="m-short-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel || 'Shorts')}">
-        <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
-        <div class="m-short-grad">${esc(v.title)}</div>
-      </div>`).join('')}</div>`;
+    const pool = ['youtube shorts viral', 'funny shorts', 'gaming shorts', 'amazing shorts', 'tech shorts'];
+    const base = forceNew
+      ? pool[Math.floor(Math.random() * pool.length)]
+      : (rec.personalized && rec.basis?.length ? `${rec.basis[0]} shorts` : 'youtube shorts viral');
+    state.shortsVideos = await ytSearch(base, { type: 'short', limit: 24 });
+    if (!state.shortsVideos.length) {
+      state.shortsVideos = await ytSearch('#shorts viral', { limit: 24 });
+    }
+    pane.innerHTML = `
+      <div class="m-chips" style="padding-bottom:8px">
+        <button type="button" class="m-chip dashed" id="shorts-shuffle">↻ Shuffle Shorts</button>
+      </div>
+      ${state.shortsVideos.length ? `<div class="m-shorts-grid">${state.shortsVideos.map((v) => `
+        <div class="m-short-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel || 'Shorts')}">
+          <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+          <div class="m-short-grad">${esc(v.title)}</div>
+        </div>`).join('')}</div>` : `<div class="m-loading">No Shorts found — tap Shuffle Shorts to retry.</div>`}`;
+    hideBrokenImgs(pane);
+    pane.querySelector('#shorts-shuffle')?.addEventListener('click', () => loadShorts(true));
     pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
   } catch (e) { pane.innerHTML = `<div class="m-loading">Couldn't load Shorts: ${esc(e.message)}</div>`; }
 }
@@ -484,6 +500,70 @@ async function importMusicPlUrl(rawUrl) {
   } catch (e) { toast(e.message); }
 }
 
+function createMusicPlaylist(name, initialTrack = null) {
+  const clean = String(name || '').trim();
+  if (!clean) { toast('Enter a playlist name'); return null; }
+  const pl = { id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: clean, items: initialTrack ? [initialTrack] : [], createdAt: new Date().toISOString() };
+  store.musicPlaylists = [pl, ...(store.musicPlaylists || [])];
+  saveStore();
+  return pl;
+}
+
+function addTrackToPlaylist(plId, track) {
+  const pl = (store.musicPlaylists || []).find((p) => p.id === plId);
+  if (!pl || !track?.videoId) return;
+  if (pl.items.some((t) => t.videoId === track.videoId)) {
+    toast(`Already in "${pl.name}"`);
+    return;
+  }
+  pl.items.push({ videoId: track.videoId, title: track.title, artist: track.artist, thumbnail: track.thumbnail });
+  saveStore();
+  toast(`Added to "${pl.name}"!`);
+}
+
+function openAddToPlaylistModal(track) {
+  const ov = document.getElementById('m-pl-modal');
+  if (!ov || !track) return;
+  const pls = store.musicPlaylists || [];
+  const close = () => { ov.classList.remove('open'); ov.innerHTML = ''; };
+  ov.innerHTML = `
+    <div class="m-modal">
+      <div class="m-modal-head">
+        <h3>Add to Playlist</h3>
+        <button type="button" class="m-icon-btn" id="mpl-m-close">×</button>
+      </div>
+      <div class="m-card-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(track.title)} · ${esc(track.artist)}</div>
+      <form class="m-search-form" id="mpl-m-new" style="height:38px">
+        <input type="text" id="mpl-m-name" placeholder="Create new playlist name...">
+        <button type="submit" class="m-pill-btn primary" style="height:28px">Create + Add</button>
+      </form>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        ${pls.length ? pls.map((p) => {
+          const has = (p.items || []).some((t) => t.videoId === track.videoId);
+          return `<div class="m-track-row" data-pick-pl="${esc(p.id)}">
+            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="" class="m-track-art">
+            <div style="flex:1;min-width:0"><div class="m-track-title">${esc(p.name)}</div><div class="m-track-sub">${(p.items || []).length} songs</div></div>
+            <span class="m-pill-btn ${has ? '' : 'primary'}" style="height:26px;font-size:0.72rem">${has ? 'Added ✓' : '+ Add'}</span>
+          </div>`;
+        }).join('') : `<div class="m-card-meta" style="text-align:center;padding:8px 0">No playlists yet — create one above!</div>`}
+      </div>
+    </div>`;
+  ov.classList.add('open');
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  ov.querySelector('#mpl-m-close').onclick = close;
+  ov.querySelector('#mpl-m-new').onsubmit = (e) => {
+    e.preventDefault();
+    const nm = ov.querySelector('#mpl-m-name').value.trim();
+    const pl = createMusicPlaylist(nm, track);
+    if (pl) { toast(`Created "${pl.name}" & added song!`); close(); if (state.tab === 'music') renderMusic(); }
+  };
+  ov.querySelectorAll('[data-pick-pl]').forEach((row) => row.onclick = () => {
+    addTrackToPlaylist(row.dataset.pickPl, track);
+    close();
+    if (state.tab === 'music') renderMusic();
+  });
+}
+
 // ---------------- MUSIC ----------------
 function renderMusic() {
   const pane = document.getElementById('pane-music');
@@ -519,7 +599,10 @@ function renderMusic() {
           <button type="button" class="m-icon-btn" id="mn-next" title="Next">⏭</button>
           <button type="button" class="m-icon-btn ${state.musicRepeat ? 'active' : ''}" id="mn-rep" title="Repeat">🔁</button>
         </div>
-        <button type="button" class="m-pill-btn ${isLiked ? 'primary' : ''}" id="mn-like" style="margin-top:12px">${isLiked ? '♥ Liked' : '♡ Like Song'}</button>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">
+          <button type="button" class="m-pill-btn ${isLiked ? 'primary' : ''}" id="mn-like">${isLiked ? '♥ Liked' : '♡ Like Song'}</button>
+          <button type="button" class="m-pill-btn" id="mn-add-pl">+ Add to Playlist</button>
+        </div>
       </div>
       <div class="m-sec-head"><span>Queue (${state.musicQueue.length})</span></div>
       <div>${state.musicQueue.slice(0, 25).map((t, i) => `
@@ -551,9 +634,13 @@ function renderMusic() {
       `;
     } else {
       bodyHtml = `
+        <form class="m-search-form" id="mpl-new-form" style="margin-bottom:8px;height:38px">
+          <input type="text" id="mpl-new-name" placeholder="New playlist name (e.g. Late Night)...">
+          <button type="submit" class="m-pill-btn primary" style="height:28px">+ Create</button>
+        </form>
         <form class="m-search-form" id="mpl-imp-form" style="margin-bottom:8px;height:38px">
           <input type="text" id="mpl-imp-url" placeholder="Paste YouTube Music playlist URL or ID...">
-          <button type="submit" class="m-pill-btn primary" style="height:28px">Import</button>
+          <button type="submit" class="m-pill-btn" style="height:28px">Import</button>
         </form>
         <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
           <label class="m-file-label">Import Takeout CSV(s)<input type="file" id="mpl-csv-file" accept=".csv,.txt" multiple></label>
@@ -566,7 +653,7 @@ function renderMusic() {
               <div class="m-track-sub">${(p.items || []).length} songs</div>
             </div>
             <span class="m-card-meta">Open ›</span>
-          </div>`).join('') : `<div class="m-loading">No playlists yet — paste a YouTube Music playlist link or import a Takeout CSV above!</div>`}
+          </div>`).join('') : `<div class="m-loading">No playlists yet — create one above or import from YouTube Music!</div>`}
       `;
     }
   } else {
@@ -586,6 +673,7 @@ function renderMusic() {
             <div class="m-track-title">${esc(t.title)}${editionBadge(t.title)}</div>
             <div class="m-track-sub">${esc(t.artist)}</div>
           </div>
+          <button type="button" class="m-icon-btn" data-m-addpl="${i}" aria-label="Add to Playlist" title="Add to Playlist">＋</button>
           <button type="button" class="m-icon-btn" data-m-like="${i}" aria-label="Like">${likedIds.has(t.videoId) ? '♥' : '♡'}</button>
         </div>`).join('')}</div>` : `<div class="m-loading">No tracks here yet.</div>`}
     `;
@@ -611,6 +699,12 @@ function renderMusic() {
   pane.querySelector('#music-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     loadMusic(pane.querySelector('#music-input').value.trim());
+  });
+  pane.querySelector('#mpl-new-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nm = pane.querySelector('#mpl-new-name')?.value?.trim() || '';
+    const pl = createMusicPlaylist(nm);
+    if (pl) { state.activePlId = pl.id; toast(`Created playlist "${pl.name}"!`); renderMusic(); }
   });
   pane.querySelector('#mpl-imp-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -661,9 +755,14 @@ function renderMusic() {
   }));
   const list = mTab === 'liked' ? (store.likedSongs || []) : mTab === 'history' ? (store.musicHistory || []) : state.musicTracks;
   pane.querySelectorAll('[data-m-idx]').forEach((row) => row.addEventListener('click', (e) => {
-    if (e.target.closest('[data-m-like]')) return;
+    if (e.target.closest('[data-m-like], [data-m-addpl]')) return;
     playMusicTrack(list, Number(row.dataset.mIdx));
   }));
+  pane.querySelectorAll('[data-m-addpl]').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openAddToPlaylistModal(list[Number(b.dataset.mAddpl)]);
+  }));
+  pane.querySelector('#mn-add-pl')?.addEventListener('click', () => { if (state.musicCur) openAddToPlaylistModal(state.musicCur); });
   pane.querySelectorAll('[data-mq-idx]').forEach((row) => row.addEventListener('click', () => playMusicTrack(state.musicQueue, Number(row.dataset.mqIdx))));
   pane.querySelectorAll('[data-m-like]').forEach((b) => b.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1287,44 +1386,88 @@ function renderWatch() {
   if (isTw) connectTwitchChat(s.login);
 }
 
-// ---------------- LIBRARY (SUBS, TWITCH, WATCH LATER & HISTORY) ----------------
-function renderLibrary() {
-  const pane = document.getElementById('pane-library');
+// ---------------- SUBSCRIPTIONS TAB ----------------
+async function loadSubsFeed() {
+  if (!(store.subscriptions || []).length) { toast('Subscribe to a channel or import CSV first!'); return; }
+  state.subsFeedLoading = true;
+  if (state.tab === 'subs') renderSubscriptions();
+  try { state.subsFeed = await fetchSubscribedFeed(store.subscriptions); }
+  finally { state.subsFeedLoading = false; if (state.tab === 'subs') renderSubscriptions(); }
+}
+
+function renderSubscriptions() {
+  const pane = document.getElementById('pane-subs');
+  if (!pane) return;
   pane.innerHTML = `
     <div class="m-hero">
-      <div class="m-hero-eyebrow">ClearTube Android · Local Account</div>
-      <h1>Your Library</h1>
-      <p>Your subscriptions, followed streamers, watch later &amp; history — 100% private.</p>
-      <button type="button" class="m-pill-btn primary" id="lib-open-set" style="margin-top:10px">⚙ Open Settings, Theme &amp; Layout</button>
+      <div class="m-hero-eyebrow">Subscriptions · Local Account</div>
+      <h1>Your Subscriptions</h1>
+      <p>Your subscribed YouTube creators, latest uploads &amp; followed Twitch streamers.</p>
     </div>
-    <div class="m-sec-head"><span>YouTube Subscriptions (${(store.subscriptions || []).length})</span><button type="button" class="m-pill-btn" id="lib-load-feed">Load Feed</button></div>
+    <div class="m-sec-head" style="margin-top:0"><span>YouTube Channels (${(store.subscriptions || []).length})</span><button type="button" class="m-pill-btn primary" id="sub-load-feed">↻ Load Feed</button></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-      <label class="m-file-label primary">Import Subs (.csv)<input type="file" id="lib-imp-subs" accept=".csv,.txt"></label>
-      <label class="m-file-label">Import History (.json)<input type="file" id="lib-imp-hist" accept=".json"></label>
+      <label class="m-file-label primary">Import Subs (.csv)<input type="file" id="sub-imp-csv" accept=".csv,.txt"></label>
     </div>
-    <form class="m-search-form" id="lib-add-ch-form" style="margin-bottom:10px;height:36px">
-      <input type="text" id="lib-add-ch-inp" placeholder="Add channel by @handle or URL...">
+    <form class="m-search-form" id="sub-add-ch-form" style="margin-bottom:10px;height:36px">
+      <input type="text" id="sub-add-ch-inp" placeholder="Add channel by @handle or URL...">
       <button type="submit" class="m-pill-btn primary" style="height:26px">Add</button>
     </form>
-    ${(store.subscriptions || []).length ? `<div class="m-chips">${store.subscriptions.slice(0, 30).map((s) => `<button type="button" class="m-chip" data-lib-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:8px">Tap Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
-    ${state.subsFeedLoading ? `<div class="m-loading"><div class="m-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="m-grid" style="margin-bottom:12px">${state.subsFeed.slice(0, 12).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : ''}
+    ${(store.subscriptions || []).length ? `<div class="m-chips">${store.subscriptions.slice(0, 40).map((s) => `<button type="button" class="m-chip" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Tap Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
+    ${state.subsFeedLoading ? `<div class="m-loading"><div class="m-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="m-sec-head"><span>Latest Uploads</span></div><div class="m-grid" style="margin-bottom:14px">${state.subsFeed.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : ''}
     <div class="m-sec-head"><span>Followed Twitch (${store.twitchFollows.length})</span></div>
-    ${store.twitchFollows.length ? `<div class="m-chips">${store.twitchFollows.map((f) => `<button type="button" class="m-chip" data-lib-tw="${esc(f.login)}">● ${esc(f.displayName)}</button>`).join('')}</div>` : `<div class="m-card-meta">Follow streamers on the Twitch tab.</div>`}
-    <div class="m-sec-head"><span>Watch Later (${store.watchLater.length})</span></div>
-    <div class="m-grid">${store.watchLater.slice(0, 10).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>
-    <div class="m-sec-head"><span>Watch History (${store.history.length})</span><button type="button" class="m-pill-btn" id="lib-clear-hist">Clear</button></div>
-    <div class="m-grid">${store.history.slice(0, 12).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>
+    ${store.twitchFollows.length ? `<div class="m-chips">${store.twitchFollows.map((f) => `<button type="button" class="m-chip" data-sub-tw="${esc(f.login)}">● ${esc(f.displayName)}</button>`).join('')}</div>` : `<div class="m-card-meta">Follow streamers on the Twitch tab.</div>`}
   `;
-  pane.querySelector('#lib-open-set')?.addEventListener('click', () => switchTab('settings'));
-  pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
-  pane.querySelector('#lib-imp-subs')?.addEventListener('change', async (e) => {
+  pane.querySelector('#sub-load-feed')?.addEventListener('click', loadSubsFeed);
+  pane.querySelector('#sub-imp-csv')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const imported = parseTakeoutSubsCsv(await f.text());
     const seen = new Set((store.subscriptions || []).map((s) => s.channelId));
     const fresh = imported.filter((s) => !seen.has(s.channelId));
     store.subscriptions = [...fresh, ...(store.subscriptions || [])];
-    saveStore(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderLibrary();
+    saveStore(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderSubscriptions();
   });
+  pane.querySelector('#sub-add-ch-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = pane.querySelector('#sub-add-ch-inp')?.value?.trim(); if (!raw) return;
+    try {
+      const ch = await ytGetChannel(raw, 'videos');
+      if (!isSubscribed(ch.channelId)) toggleSub(ch);
+      else toast(`Already subscribed to ${ch.name}`);
+      openChannelPage(ch.channelId, 'videos');
+    } catch (err) { toast(err.message); }
+  });
+  pane.querySelectorAll('[data-sub-ch]').forEach((b) => b.addEventListener('click', () => openChannelPage(b.dataset.subCh)));
+  pane.querySelectorAll('[data-sub-tw]').forEach((b) => b.addEventListener('click', () => openTwitchStream(b.dataset.subTw)));
+  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
+}
+
+// ---------------- LIBRARY (WATCH LATER & WATCH HISTORY) ----------------
+function renderLibrary() {
+  const pane = document.getElementById('pane-library');
+  pane.innerHTML = `
+    <div class="m-hero">
+      <div class="m-hero-eyebrow">ClearTube Library · Local Mode</div>
+      <h1>Watch Later &amp; History</h1>
+      <p>Your saved videos, watch history &amp; liked music — 100% private.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <button type="button" class="m-pill-btn primary" id="lib-open-subs">View Subscriptions</button>
+        <button type="button" class="m-pill-btn" id="lib-open-set">⚙ Settings</button>
+      </div>
+    </div>
+    <div class="m-sec-head"><span>Watch Later (${store.watchLater.length})</span></div>
+    ${store.watchLater.length ? `<div class="m-grid">${store.watchLater.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Tap Save on any video to add it to Watch Later.</div>`}
+    <div class="m-sec-head">
+      <span>Watch History (${store.history.length})</span>
+      <div style="display:flex;gap:6px">
+        <label class="m-file-label" style="padding:5px 10px;font-size:0.74rem">Import .json<input type="file" id="lib-imp-hist" accept=".json"></label>
+        <button type="button" class="m-pill-btn" id="lib-clear-hist">Clear</button>
+      </div>
+    </div>
+    ${store.history.length ? `<div class="m-grid">${store.history.slice(0, 24).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : `<div class="m-card-meta">Videos you watch appear here automatically.</div>`}
+  `;
+  pane.querySelector('#lib-open-subs')?.addEventListener('click', () => switchTab('subs'));
+  pane.querySelector('#lib-open-set')?.addEventListener('click', () => switchTab('settings'));
+  pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
   pane.querySelector('#lib-imp-hist')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const imported = parseTakeoutHistoryJson(await f.text());
@@ -1333,24 +1476,6 @@ function renderLibrary() {
     store.history = [...fresh, ...(store.history || [])].slice(0, 200);
     saveStore(); toast(`Imported ${fresh.length} watched videos! For You updated.`); renderLibrary();
   });
-  pane.querySelector('#lib-add-ch-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const raw = pane.querySelector('#lib-add-ch-inp')?.value?.trim(); if (!raw) return;
-    try {
-      const ch = await ytGetChannel(raw, 'videos');
-      if (!isSubscribed(ch.channelId)) toggleSub(ch);
-      else toast(`Already subscribed to ${ch.name}`);
-      openChannelPage(ch.channelId, 'videos');
-    } catch (err) { toast(err.message); }
-  });
-  pane.querySelector('#lib-load-feed')?.addEventListener('click', async () => {
-    if (!store.subscriptions.length) { toast('Subscribe to a channel or import CSV first!'); return; }
-    state.subsFeedLoading = true; renderLibrary();
-    try { state.subsFeed = await fetchSubscribedFeed(store.subscriptions); }
-    finally { state.subsFeedLoading = false; renderLibrary(); }
-  });
-  pane.querySelectorAll('[data-lib-ch]').forEach((b) => b.addEventListener('click', () => openChannelPage(b.dataset.libCh)));
-  pane.querySelectorAll('[data-lib-tw]').forEach((b) => b.addEventListener('click', () => openTwitchStream(b.dataset.libTw)));
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
 }
 

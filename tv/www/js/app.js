@@ -67,7 +67,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.4.0', localVersionCode: 7, latestVersion: '',
+  localVersion: '1.5.0', localVersionCode: 8, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -257,6 +257,10 @@ function switchTab(tab, focusContent = false, push = true) {
   if (tab === 'music' && !state.musicTracks.length) { renderMusic(); loadMusic('popular music hits', false); }
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
   if (tab === 'search') renderSearch();
+  if (tab === 'subs') {
+    renderSubscriptions();
+    if ((store.subscriptions || []).length && !state.subsFeed.length && !state.subsFeedLoading) loadSubsFeed();
+  }
   if (tab === 'library') renderLibrary();
   if (tab === 'settings') renderSettings();
 
@@ -390,17 +394,31 @@ async function runTvSearch(query) {
 }
 
 // ---------------- SHORTS ----------------
-async function loadShorts() {
+async function loadShorts(forceNew = false) {
   const pane = document.getElementById('pane-shorts');
   pane.innerHTML = `<div class="tv-loading"><div class="tv-spinner"></div>Loading Shorts...</div>`;
   try {
     const rec = getRecommendedQueries(store);
-    state.shortsVideos = await ytSearch(rec.personalized ? `${rec.basis[0]} shorts` : 'youtube shorts viral', { type: 'short', limit: 20 });
-    pane.innerHTML = `<div class="tv-sec-title" style="margin-top:0">Shorts</div><div class="tv-shorts-grid">${state.shortsVideos.map((v) => `
-      <button type="button" class="tv-short-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}">
-        <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
-        <div class="tv-short-cap">${esc(v.title)}</div>
-      </button>`).join('')}</div>`;
+    const pool = ['youtube shorts viral', 'funny shorts', 'gaming shorts', 'amazing shorts', 'tech shorts'];
+    const base = forceNew
+      ? pool[Math.floor(Math.random() * pool.length)]
+      : (rec.personalized && rec.basis?.length ? `${rec.basis[0]} shorts` : 'youtube shorts viral');
+    state.shortsVideos = await ytSearch(base, { type: 'short', limit: 25 });
+    if (!state.shortsVideos.length) {
+      state.shortsVideos = await ytSearch('#shorts viral', { limit: 25 });
+    }
+    pane.innerHTML = `
+      <div class="chips-row">
+        <span class="tv-sec-title" style="margin:0 12px 0 0;line-height:36px">Shorts</span>
+        <button type="button" class="chip dashed tv-focusable" id="tv-shorts-shuffle">↻ Shuffle Shorts</button>
+      </div>
+      ${state.shortsVideos.length ? `<div class="tv-shorts-grid">${state.shortsVideos.map((v) => `
+        <button type="button" class="tv-short-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}">
+          <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+          <div class="tv-short-cap">${esc(v.title)}</div>
+        </button>`).join('')}</div>` : `<div class="tv-loading">No Shorts found — press Shuffle Shorts to retry.</div>`}`;
+    hideBrokenImgs(pane);
+    pane.querySelector('#tv-shorts-shuffle')?.addEventListener('click', () => loadShorts(true));
     pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, 'Shorts'));
   } catch (e) { pane.innerHTML = `<div class="tv-loading">${esc(e.message)}</div>`; }
 }
@@ -503,6 +521,71 @@ async function importMusicPlUrl(rawUrl) {
   } catch (e) { toast(e.message); }
 }
 
+function createMusicPlaylist(name, initialTrack = null) {
+  const clean = String(name || '').trim();
+  if (!clean) { toast('Enter a playlist name'); return null; }
+  const pl = { id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name: clean, items: initialTrack ? [initialTrack] : [], createdAt: new Date().toISOString() };
+  store.musicPlaylists = [pl, ...(store.musicPlaylists || [])];
+  saveStore();
+  return pl;
+}
+
+function addTrackToPlaylist(plId, track) {
+  const pl = (store.musicPlaylists || []).find((p) => p.id === plId);
+  if (!pl || !track?.videoId) return;
+  if (pl.items.some((t) => t.videoId === track.videoId)) {
+    toast(`Already in "${pl.name}"`);
+    return;
+  }
+  pl.items.push({ videoId: track.videoId, title: track.title, artist: track.artist, thumbnail: track.thumbnail });
+  saveStore();
+  toast(`Added to "${pl.name}"!`);
+}
+
+function openAddToPlaylistModal(track) {
+  const ov = document.getElementById('tv-pl-modal');
+  if (!ov || !track) return;
+  const pls = store.musicPlaylists || [];
+  const close = () => { ov.classList.remove('open'); ov.innerHTML = ''; };
+  ov.innerHTML = `
+    <div class="tv-modal">
+      <div class="tv-modal-head">
+        <h3>Add to Playlist</h3>
+        <button type="button" class="chip tv-focusable" id="tvpl-m-close">Close</button>
+      </div>
+      <div style="color:var(--ct-text-muted);font-size:0.88rem">${esc(track.title)} · ${esc(track.artist)}</div>
+      <form class="tv-search-row" id="tvpl-m-new" style="margin-bottom:4px">
+        <input type="text" class="tv-input tv-focusable" id="tvpl-m-name" placeholder="New playlist name...">
+        <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 20px">Create + Add</button>
+      </form>
+      <div class="tv-track-list">
+        ${pls.length ? pls.map((p) => {
+          const has = (p.items || []).some((t) => t.videoId === track.videoId);
+          return `<button type="button" class="tv-track-row tv-focusable" data-pick-pl="${esc(p.id)}">
+            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="">
+            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(p.name)}</div><div class="tv-track-sub">${(p.items || []).length} songs</div></div>
+            <span class="chip ${has ? '' : 'primary'}" style="font-size:0.78rem">${has ? 'Added ✓' : '+ Add'}</span>
+          </button>`;
+        }).join('') : `<div style="color:var(--ct-text-dim);padding:8px 0">No playlists yet — create one above!</div>`}
+      </div>
+    </div>`;
+  ov.classList.add('open');
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  ov.querySelector('#tvpl-m-close').onclick = close;
+  ov.querySelector('#tvpl-m-new').onsubmit = (e) => {
+    e.preventDefault();
+    const nm = ov.querySelector('#tvpl-m-name').value.trim();
+    const pl = createMusicPlaylist(nm, track);
+    if (pl) { toast(`Created "${pl.name}" & added song!`); close(); if (state.tab === 'music') renderMusic(); }
+  };
+  ov.querySelectorAll('[data-pick-pl]').forEach((b) => b.onclick = () => {
+    addTrackToPlaylist(b.dataset.pickPl, track);
+    close();
+    if (state.tab === 'music') renderMusic();
+  });
+  setTimeout(() => focusFirst(ov), 40);
+}
+
 // ---------------- MUSIC ----------------
 function renderMusic() {
   const pane = document.getElementById('pane-music');
@@ -531,9 +614,13 @@ function renderMusic() {
           </div>`).join('')}</div>`;
     } else {
       bodyHtml = `
+        <form class="tv-search-row" id="tvpl-new-form" style="margin-bottom:10px">
+          <input type="text" class="tv-input tv-focusable" id="tvpl-new-name" placeholder="Create a new playlist (e.g. Late Night)...">
+          <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">+ Create</button>
+        </form>
         <form class="tv-search-row" id="tvpl-imp-form">
           <input type="text" class="tv-input tv-focusable" id="tvpl-imp-url" placeholder="Paste YouTube Music playlist URL or ID...">
-          <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Import</button>
+          <button type="submit" class="chip tv-focusable" style="height:46px;padding:0 24px">Import URL</button>
         </form>
         <div class="chips-row">
           <label class="tv-file-label tv-focusable" tabindex="0">Import Takeout CSV(s)<input type="file" id="tvpl-csv-file" accept=".csv,.txt" multiple></label>
@@ -543,7 +630,7 @@ function renderMusic() {
             <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="">
             <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(p.name)}</div><div class="tv-track-sub">${(p.items || []).length} songs</div></div>
             <span style="color:var(--ct-text-dim);font-size:0.85rem">Open ›</span>
-          </button>`).join('') : `<div class="tv-loading">No playlists yet — paste a YouTube Music playlist URL/ID or import a Takeout CSV above!</div>`}</div>`;
+          </button>`).join('') : `<div class="tv-loading">No playlists yet — create one above or import from YouTube Music!</div>`}</div>`;
     }
   } else {
     bodyHtml = `
@@ -558,6 +645,7 @@ function renderMusic() {
               <button type="button" class="chip primary tv-focusable" id="tvm-play">${audio?.paused ? '▶ Play' : '⏸ Pause'}</button>
               <button type="button" class="chip tv-focusable" id="tvm-next">⏭ Next</button>
               <button type="button" class="chip tv-focusable" id="tvm-like">${store.likedSongs.some((s) => s.videoId === state.musicCur.videoId) ? '♥ Liked' : '♡ Like'}</button>
+              <button type="button" class="chip tv-focusable" id="tvm-add-pl">+ Add to Playlist</button>
             </div>
           </div>
         </div>` : ''}
@@ -568,10 +656,13 @@ function renderMusic() {
         </form>
         <div class="chips-row">${MUSIC_EDITIONS.map((e) => `<button type="button" class="chip dashed tv-focusable" data-med="${esc(e)}">+ ${esc(e)}</button>`).join('')}</div>` : ''}
       <div class="tv-track-list">${list.map((t, i) => `
-        <button type="button" class="tv-track-row tv-focusable" data-mi="${i}">
-          <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
-          <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title)}</div><div class="tv-track-sub">${esc(t.artist)}</div></div>
-        </button>`).join('')}</div>`;
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="tv-track-row tv-focusable" data-mi="${i}" style="flex:1">
+            <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
+            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title)}</div><div class="tv-track-sub">${esc(t.artist)}</div></div>
+          </button>
+          <button type="button" class="chip tv-focusable" data-tvm-addpl="${i}" title="Add to Playlist">＋</button>
+        </div>`).join('')}</div>`;
   }
   pane.innerHTML = `
     <section class="hero-banner">
@@ -592,6 +683,12 @@ function renderMusic() {
   `;
   pane.querySelectorAll('[data-mt]').forEach((b) => b.onclick = () => { state.musicTab = b.dataset.mt; renderMusic(); });
   pane.querySelector('#tvm-form')?.addEventListener('submit', (e) => { e.preventDefault(); loadMusic(pane.querySelector('#tvm-input').value); });
+  pane.querySelector('#tvpl-new-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nm = pane.querySelector('#tvpl-new-name')?.value?.trim() || '';
+    const pl = createMusicPlaylist(nm);
+    if (pl) { state.activePlId = pl.id; toast(`Created playlist "${pl.name}"!`); renderMusic(); }
+  });
   pane.querySelector('#tvpl-imp-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const u = pane.querySelector('#tvpl-imp-url')?.value?.trim() || '';
@@ -628,6 +725,8 @@ function renderMusic() {
   });
   pane.querySelectorAll('[data-med]').forEach((b) => b.onclick = () => loadMusic(`${state.musicQuery || 'Playboi Carti'} ${b.dataset.med}`));
   pane.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => playMusic(list, Number(b.dataset.mi)));
+  pane.querySelectorAll('[data-tvm-addpl]').forEach((b) => b.onclick = () => openAddToPlaylistModal(list[Number(b.dataset.tvmAddpl)]));
+  pane.querySelector('#tvm-add-pl')?.addEventListener('click', () => { if (state.musicCur) openAddToPlaylistModal(state.musicCur); });
   pane.querySelector('#tvm-play')?.addEventListener('click', () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); renderMusic(); });
   pane.querySelector('#tvm-next')?.addEventListener('click', () => playMusic(state.musicQueue, (state.musicIdx + 1) % state.musicQueue.length));
   pane.querySelector('#tvm-prev')?.addEventListener('click', () => playMusic(state.musicQueue, (state.musicIdx - 1 + state.musicQueue.length) % state.musicQueue.length));
@@ -1061,41 +1160,90 @@ function renderWatch() {
   bumpHud(video);
 }
 
-// ---------------- LIBRARY (SUBSCRIPTIONS & HISTORY) ----------------
+// ---------------- SUBSCRIPTIONS TAB ----------------
+async function loadSubsFeed() {
+  if (!(store.subscriptions || []).length) { toast('Subscribe to a channel or import CSV first!'); return; }
+  state.subsFeedLoading = true;
+  if (state.tab === 'subs') renderSubscriptions();
+  try { state.subsFeed = await fetchSubscribedFeed(store.subscriptions); }
+  finally { state.subsFeedLoading = false; if (state.tab === 'subs') renderSubscriptions(); }
+}
+
+function renderSubscriptions() {
+  const pane = document.getElementById('pane-subs');
+  if (!pane) return;
+  pane.innerHTML = `
+    <section class="hero-banner">
+      <div>
+        <div class="hero-eyebrow">Subscriptions · Local Mode</div>
+        <h1>Your Subscriptions</h1>
+        <p>Your subscribed YouTube creators, latest uploads &amp; followed Twitch streamers.</p>
+      </div>
+      <button type="button" class="chip primary tv-focusable" id="tvs-load-feed">↻ Load Feed</button>
+    </section>
+    <div class="chips-row">
+      <label class="tv-file-label primary tv-focusable" tabindex="0">Import Subs (.csv)<input type="file" id="tvs-imp-csv" accept=".csv,.txt"></label>
+    </div>
+    <form class="tv-search-row" id="tvs-add-ch-form">
+      <input type="text" class="tv-input tv-focusable" id="tvs-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
+      <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Add Channel</button>
+    </form>
+    ${(store.subscriptions || []).length ? `<div class="chips-row">${store.subscriptions.slice(0, 40).map((s) => `<button type="button" class="chip tv-focusable" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:12px;font-size:0.9rem">Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
+    ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="tv-sec-title">Latest Uploads</div><div class="video-grid">${state.subsFeed.map(ytCardHtml).join('')}</div>` : ''}
+    <div class="tv-sec-title">Followed Twitch (${store.twitchFollows.length})</div>
+    ${store.twitchFollows.length ? `<div class="chips-row">${store.twitchFollows.map((f) => `<button type="button" class="chip tv-focusable" data-sub-tw="${esc(f.login)}">● ${esc(f.displayName)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);font-size:0.9rem">Follow streamers on the Twitch tab.</div>`}
+  `;
+  pane.querySelector('#tvs-load-feed')?.addEventListener('click', loadSubsFeed);
+  pane.querySelector('#tvs-imp-csv')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const imported = parseTakeoutSubsCsv(await f.text());
+    const seen = new Set((store.subscriptions || []).map((s) => s.channelId));
+    const fresh = imported.filter((s) => !seen.has(s.channelId));
+    store.subscriptions = [...fresh, ...(store.subscriptions || [])];
+    saveStore(); renderSidebarSubs(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderSubscriptions();
+  });
+  pane.querySelector('#tvs-add-ch-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const raw = pane.querySelector('#tvs-add-ch-inp')?.value?.trim(); if (!raw) return;
+    try {
+      const ch = await ytGetChannel(raw, 'videos');
+      if (!isSubscribed(ch.channelId)) toggleSub(ch);
+      else toast(`Already subscribed to ${ch.name}`);
+      openChannelPage(ch.channelId, 'videos');
+    } catch (err) { toast(err.message); }
+  });
+  pane.querySelectorAll('[data-sub-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.subCh, 'videos'));
+  pane.querySelectorAll('[data-sub-tw]').forEach((b) => b.onclick = () => openTwitchStream(b.dataset.subTw));
+  bindYtCards(pane);
+}
+
+// ---------------- LIBRARY (WATCH LATER & WATCH HISTORY) ----------------
 function renderLibrary() {
   const pane = document.getElementById('pane-library');
   pane.innerHTML = `
     <section class="hero-banner">
       <div>
         <div class="hero-eyebrow">Your Library · Local Mode</div>
-        <h1>Subscriptions &amp; History</h1>
-        <p>Import your YouTube subs/history or browse creators — 100% private.</p>
+        <h1>Watch Later &amp; Watch History</h1>
+        <p>Your saved videos and viewing history — 100% private on this device.</p>
       </div>
-      <button type="button" class="chip primary tv-focusable" id="tvl-open-set">⚙ Settings &amp; Themes</button>
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip primary tv-focusable" id="tvl-open-subs">Subscriptions</button>
+        <button type="button" class="chip tv-focusable" id="tvl-open-set">⚙ Settings</button>
+      </div>
     </section>
-    <div class="tv-sec-title" style="margin-top:0">YouTube Subscriptions (${(store.subscriptions || []).length})</div>
+    <div class="tv-sec-title" style="margin-top:0">Watch Later (${store.watchLater.length})</div>
+    ${store.watchLater.length ? `<div class="video-grid">${store.watchLater.map(ytCardHtml).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:14px;font-size:0.9rem">Saved Watch Later videos will appear here.</div>`}
+    <div class="tv-sec-title">Watch History (${store.history.length})</div>
     <div class="chips-row">
-      <button type="button" class="chip primary tv-focusable" id="tvl-load-feed">Load Subs Feed</button>
-      <label class="tv-file-label tv-focusable" tabindex="0">Import Subs (.csv)<input type="file" id="tvl-imp-subs" accept=".csv,.txt"></label>
       <label class="tv-file-label tv-focusable" tabindex="0">Import History (.json)<input type="file" id="tvl-imp-hist" accept=".json"></label>
+      <button type="button" class="chip tv-focusable" id="tvl-clear-hist">Clear History</button>
     </div>
-    <form class="tv-search-row" id="tvl-add-ch-form">
-      <input type="text" class="tv-input tv-focusable" id="tvl-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
-      <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Add Channel</button>
-    </form>
-    ${(store.subscriptions || []).length ? `<div class="chips-row">${store.subscriptions.slice(0, 30).map((s) => `<button type="button" class="chip tv-focusable" data-lib-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:10px;font-size:0.9rem">Subscribe on any video/channel or import Google Takeout subscriptions.csv above.</div>`}
-    ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : state.subsFeed.length ? `<div class="tv-sec-title">Latest From Subscriptions</div><div class="video-grid">${state.subsFeed.slice(0, 12).map(ytCardHtml).join('')}</div>` : ''}
-    ${store.history.length ? `<div class="tv-sec-title">Watch History (${store.history.length})</div><div class="video-grid">${store.history.slice(0, 8).map(ytCardHtml).join('')}</div>` : ''}
+    ${store.history.length ? `<div class="video-grid">${store.history.slice(0, 24).map(ytCardHtml).join('')}</div>` : `<div style="color:var(--ct-text-dim);font-size:0.9rem">Videos you watch appear here automatically.</div>`}
   `;
+  pane.querySelector('#tvl-open-subs')?.addEventListener('click', () => switchTab('subs', true));
   pane.querySelector('#tvl-open-set')?.addEventListener('click', () => switchTab('settings', true));
-  pane.querySelector('#tvl-imp-subs')?.addEventListener('change', async (e) => {
-    const f = e.target.files?.[0]; if (!f) return;
-    const imported = parseTakeoutSubsCsv(await f.text());
-    const seen = new Set((store.subscriptions || []).map((s) => s.channelId));
-    const fresh = imported.filter((s) => !seen.has(s.channelId));
-    store.subscriptions = [...fresh, ...(store.subscriptions || [])];
-    saveStore(); renderSidebarSubs(); toast(`Imported ${fresh.length} channels (${store.subscriptions.length} total)!`); renderLibrary();
-  });
+  pane.querySelector('#tvl-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
   pane.querySelector('#tvl-imp-hist')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const imported = parseTakeoutHistoryJson(await f.text());
@@ -1104,23 +1252,6 @@ function renderLibrary() {
     store.history = [...fresh, ...(store.history || [])].slice(0, 200);
     saveStore(); toast(`Imported ${fresh.length} watched videos! For You updated.`); renderLibrary();
   });
-  pane.querySelector('#tvl-add-ch-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const raw = pane.querySelector('#tvl-add-ch-inp')?.value?.trim(); if (!raw) return;
-    try {
-      const ch = await ytGetChannel(raw, 'videos');
-      if (!isSubscribed(ch.channelId)) toggleSub(ch);
-      else toast(`Already subscribed to ${ch.name}`);
-      openChannelPage(ch.channelId, 'videos');
-    } catch (err) { toast(err.message); }
-  });
-  pane.querySelector('#tvl-load-feed')?.addEventListener('click', async () => {
-    if (!store.subscriptions.length) { toast('Subscribe to a channel or import CSV first!'); return; }
-    state.subsFeedLoading = true; renderLibrary();
-    try { state.subsFeed = await fetchSubscribedFeed(store.subscriptions); }
-    finally { state.subsFeedLoading = false; renderLibrary(); }
-  });
-  pane.querySelectorAll('[data-lib-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.libCh, 'videos'));
   bindYtCards(pane);
 }
 

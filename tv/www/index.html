@@ -74,10 +74,14 @@
         <div class="sidebar-divider"></div>
 
         <div class="sidebar-group">
-          <div class="sidebar-heading">Library</div>
+          <div class="sidebar-heading">You</div>
+          <button type="button" class="nav-item tv-focusable" data-tab="subs">
+            <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            <span>Subscriptions</span>
+          </button>
           <button type="button" class="nav-item tv-focusable" data-tab="library">
             <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg></span>
-            <span>Your Library</span>
+            <span>Library</span>
           </button>
         </div>
 
@@ -109,6 +113,7 @@
           <section class="view-pane" id="pane-shorts"></section>
           <section class="view-pane" id="pane-music"></section>
           <section class="view-pane" id="pane-twitch"></section>
+          <section class="view-pane" id="pane-subs"></section>
           <section class="view-pane" id="pane-library"></section>
           <section class="view-pane" id="pane-settings"></section>
           <section class="view-pane" id="pane-channel"></section>
@@ -129,6 +134,7 @@
       </div>
     </button>
 
+    <div class="tv-modal-ov" id="tv-pl-modal" aria-hidden="true"></div>
     <div class="tv-toast" id="tv-toast"></div>
   </div>
 

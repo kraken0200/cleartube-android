@@ -448,6 +448,21 @@ html, body {
 [data-density="compact"] #pane-home .video-grid,
 [data-density="compact"] #pane-search .video-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; gap: 14px; }
 
+/* TV Playlist Picker Modal (60fps zero-blur) */
+.tv-modal-ov {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.78); z-index: 150;
+  display: none; align-items: center; justify-content: center; padding: 24px;
+}
+.tv-modal-ov.open { display: flex; }
+.tv-modal {
+  width: 100%; max-width: 520px; max-height: 82vh; overflow-y: auto;
+  border-radius: var(--ct-radius-lg); background: var(--ct-bg-elev);
+  border: 1px solid var(--ct-border-strong); padding: 20px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.tv-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.tv-modal-head h3 { margin: 0; font-size: 1.2rem; font-weight: 800; }
+
 /* Shorts */
 .tv-shorts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
 .tv-short-card {

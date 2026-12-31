@@ -146,12 +146,37 @@ function walkVideos(node, out = [], seen = new Set()) {
     out.push({
       videoId: r.videoId,
       title: extractRuns(r.headline) || 'Short',
-      thumbnail: r.thumbnail?.thumbnails?.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${r.videoId}/hqdefault.jpg`,
+      thumbnail: r.thumbnail?.thumbnails?.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${r.videoId}/mqdefault.jpg`,
       views: extractRuns(r.viewCountText),
       isShort: true,
       url: `https://www.youtube.com/shorts/${r.videoId}`
     });
     return out;
+  }
+  const sl = node.shortsLockupViewModel;
+  if (sl) {
+    const vid = sl.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId
+      || (String(sl.entityId || '').match(/([\w-]{11})$/) || [])[1] || '';
+    if (vid && !seen.has(vid)) {
+      seen.add(vid);
+      const acc = String(sl.accessibilityText || '');
+      const title = sl.overlayMetadata?.primaryText?.content
+        || acc.replace(/,\s*[\d.,KMB\s]+(?:thousand|million|billion)?\s*views?\s*-\s*play Short$/i, '').trim()
+        || 'Short';
+      const views = sl.overlayMetadata?.secondaryText?.content
+        || (acc.match(/([\d.,]+(?:\s*(?:thousand|million|billion|[KMB]))?\s*views?)/i) || [])[1]
+        || '';
+      out.push({
+        videoId: vid,
+        title,
+        thumbnail: `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`,
+        views,
+        duration: 'SHORT',
+        isShort: true,
+        url: `https://www.youtube.com/shorts/${vid}`
+      });
+      return out;
+    }
   }
   for (const k of Object.keys(node)) walkVideos(node[k], out, seen);
   return out;

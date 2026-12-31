@@ -865,6 +865,25 @@ html, body {
   [data-density="compact"] .m-grid { grid-template-columns: repeat(4, 1fr) !important; gap: 12px; }
 }
 
+/* Playlist Picker Modal & Compact Bottom Nav for 6 Tabs */
+@media (max-width: 767px) {
+  .m-nav-btn { font-size: 0.62rem; padding: 4px 2px; gap: 2px; }
+  .m-nav-btn svg { width: 19px; height: 19px; }
+}
+.m-modal-ov {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); z-index: 120;
+  display: none; align-items: center; justify-content: center; padding: 16px;
+}
+.m-modal-ov.open { display: flex; }
+.m-modal {
+  width: 100%; max-width: 400px; max-height: 82vh; overflow-y: auto;
+  border-radius: var(--ct-radius); background: var(--ct-bg-elev);
+  border: 1px solid var(--ct-border-strong); padding: 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.m-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.m-modal-head h3 { margin: 0; font-size: 1rem; font-weight: 800; }
+
 /* Android Tablet / Wide Screen Desktop-Style Layout! */
 @media (min-width: 768px) {
   .m-shell {
