@@ -42,6 +42,7 @@ const defaultStore = {
   ecoMode: false,
   sponsorBlock: true,
   history: [],
+  watchProgress: {},
   searchHistory: [],
   watchLater: [],
   subscriptions: [],
@@ -115,8 +116,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.9.2',
-  localVersionCode: 13,
+  localVersion: '1.9.3',
+  localVersionCode: 14,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -243,10 +244,38 @@ function applyTheme() {
   else r.style.removeProperty('--ct-accent');
 }
 
+function saveWatchProgress(videoId, curTime, dur) {
+  if (!videoId || !Number.isFinite(curTime) || curTime < 3) return;
+  const map = store.watchProgress || (store.watchProgress = {});
+  const d = Number.isFinite(dur) && dur > 0 ? dur : 0;
+  // Clear finished videos (>95% watched) so next open starts fresh
+  if (d > 0 && curTime >= Math.max(d - 10, d * 0.95)) {
+    delete map[videoId];
+  } else {
+    map[videoId] = { time: Math.floor(curTime), duration: Math.floor(d), updatedAt: Date.now() };
+    const keys = Object.keys(map);
+    if (keys.length > 150) {
+      keys.sort((a, b) => (map[a].updatedAt || 0) - (map[b].updatedAt || 0));
+      for (let i = 0; i < keys.length - 150; i++) delete map[keys[i]];
+    }
+  }
+  saveStore();
+}
+
+function getSavedResumeTime(videoId) {
+  const p = store.watchProgress?.[videoId];
+  if (!p || !p.time || p.time < 5) return 0;
+  if (p.duration > 0 && p.time >= Math.max(p.duration - 10, p.duration * 0.95)) return 0;
+  return p.time;
+}
+
 function destroyMedia() {
+  const v = document.getElementById('w-video');
+  if (v && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
+    saveWatchProgress(state.watchItem.videoId, v.currentTime, v.duration || state.watchItem.durationSec || 0);
+  }
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
-  const v = document.getElementById('w-video');
   if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 
@@ -1113,8 +1142,15 @@ async function openYtVideo(videoId, title = '', channel = '') {
     }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120);
     saveStore();
 
+    const resumeSec = !stream.isLive ? getSavedResumeTime(videoId) : 0;
+    const patchedEmbed = stream.embedUrl && resumeSec > 0 && !/[?&]start=/.test(stream.embedUrl)
+      ? `${stream.embedUrl}${stream.embedUrl.includes('?') ? '&' : '?'}start=${resumeSec}`
+      : stream.embedUrl;
+
     state.watchItem = {
       ...stream,
+      embedUrl: patchedEmbed,
+      resumeSec,
       title: realTitle,
       channel: realChannel,
       channelId: realChId,
@@ -1457,9 +1493,29 @@ function renderWatch() {
       }
     }
   };
-  video.addEventListener('timeupdate', sync);
+  let lastSavedAt = 0;
+  if (!isTw && !s.isLive && s.resumeSec > 0) {
+    const applyResume = () => {
+      try {
+        video.currentTime = s.resumeSec;
+        toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+      } catch {}
+    };
+    if (video.readyState >= 1) applyResume();
+    else video.addEventListener('loadedmetadata', applyResume, { once: true });
+  }
+  video.addEventListener('timeupdate', () => {
+    sync();
+    if (!isTw && !s.isLive && Date.now() - lastSavedAt > 4000) {
+      lastSavedAt = Date.now();
+      saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+    }
+  });
   video.addEventListener('play', sync);
-  video.addEventListener('pause', sync);
+  video.addEventListener('pause', () => {
+    sync();
+    if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+  });
 
   const seekDelta = (d) => {
     const st = video.seekable?.length ? video.seekable.start(0) : 0;
@@ -1673,7 +1729,12 @@ function renderLibrary() {
       </div>
     </div>
     <div class="m-sec-head"><span>Watch Later (${store.watchLater.length})</span></div>
-    ${store.watchLater.length ? `<div class="m-grid">${store.watchLater.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Tap Save on any video to add it to Watch Later.</div>`}
+    ${store.watchLater.length ? `<div class="m-hist-grid">${store.watchLater.map((v) => {
+      const p = store.watchProgress?.[v.videoId];
+      const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+      const resume = getSavedResumeTime(v.videoId);
+      return `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-hist-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${pct > 0 ? `<div class="m-prog-track"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}</div><div style="padding:2px 2px 0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${resume ? ` · Resume ${fmtTime(resume)}` : ''}</div></div></article>`;
+    }).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Tap Watch Later on any video to save it here.</div>`}
     <div class="m-sec-head">
       <span>Watch History (${store.history.length})</span>
       <div style="display:flex;gap:6px">
@@ -1681,7 +1742,12 @@ function renderLibrary() {
         <button type="button" class="m-pill-btn" id="lib-clear-hist">Clear</button>
       </div>
     </div>
-    ${store.history.length ? `<div class="m-grid">${store.history.slice(0, 24).map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" alt=""><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div>` : `<div class="m-card-meta">Videos you watch appear here automatically.</div>`}
+    ${store.history.length ? `<div class="m-hist-grid">${store.history.slice(0, 30).map((v) => {
+      const p = store.watchProgress?.[v.videoId];
+      const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+      const resume = getSavedResumeTime(v.videoId);
+      return `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-hist-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${resume ? `<span class="m-badge">Resume ${fmtTime(resume)}</span>` : ''}${pct > 0 ? `<div class="m-prog-track"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}</div><div style="padding:2px 2px 0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></article>`;
+    }).join('')}</div>` : `<div class="m-card-meta">Videos you watch appear here automatically with your saved timestamp.</div>`}
   `;
   pane.querySelector('#lib-open-subs')?.addEventListener('click', () => switchTab('subs'));
   pane.querySelector('#lib-open-set')?.addEventListener('click', () => switchTab('settings'));

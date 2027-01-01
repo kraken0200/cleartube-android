@@ -499,6 +499,18 @@ html, body {
   color: var(--ct-text-muted);
 }
 
+/* Bigger, Squarer Watch History Thumbnails + Progress Bar (60fps zero-blur) */
+.tv-hist-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+@media (min-width: 1480px) { .tv-hist-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.tv-hist-thumb {
+  position: relative; width: 100%; aspect-ratio: 4 / 3;
+  border-radius: max(6px, calc(var(--ct-radius) - 2px));
+  overflow: hidden; background: var(--ct-surface-2);
+}
+.tv-hist-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tv-prog-track { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(0,0,0,0.65); }
+.tv-prog-fill { height: 100%; background: var(--ct-accent); }
+
 /* Shorts */
 .tv-shorts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
 .tv-short-card {

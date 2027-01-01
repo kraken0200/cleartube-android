@@ -42,7 +42,7 @@ const SB_COLORS = { sponsor: '#22c55e', selfpromo: '#f59e0b', intro: '#06b6d4', 
 const defaultStore = {
   theme: 'obsidian', accent: '', corners: 'rounded', density: 'balanced', cards: 'standard', showHero: true, showHomeShorts: false, interests: [],
   ecoMode: false, sponsorBlock: true, showChat: true,
-  history: [], searchHistory: [], watchLater: [],
+  history: [], watchProgress: {}, searchHistory: [], watchLater: [],
   subscriptions: [], subPrefs: { layout: 'grid', showChips: true, sort: 'latest' }, musicPlaylists: [],
   likedSongs: [], musicHistory: [], twitchFollows: []
 };
@@ -68,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.7.2', localVersionCode: 12, latestVersion: '',
+  localVersion: '1.7.3', localVersionCode: 13, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -920,11 +920,38 @@ async function loadMoreTwitch() {
 }
 
 // ---------------- FULL-SCREEN WATCH OVERLAY (100% DESKTOP-MATCHED!) ----------------
+function saveWatchProgress(videoId, curTime, dur) {
+  if (!videoId || !Number.isFinite(curTime) || curTime < 3) return;
+  const map = store.watchProgress || (store.watchProgress = {});
+  const d = Number.isFinite(dur) && dur > 0 ? dur : 0;
+  if (d > 0 && curTime >= Math.max(d - 10, d * 0.95)) {
+    delete map[videoId];
+  } else {
+    map[videoId] = { time: Math.floor(curTime), duration: Math.floor(d), updatedAt: Date.now() };
+    const keys = Object.keys(map);
+    if (keys.length > 150) {
+      keys.sort((a, b) => (map[a].updatedAt || 0) - (map[b].updatedAt || 0));
+      for (let i = 0; i < keys.length - 150; i++) delete map[keys[i]];
+    }
+  }
+  saveStore();
+}
+
+function getSavedResumeTime(videoId) {
+  const p = store.watchProgress?.[videoId];
+  if (!p || !p.time || p.time < 5) return 0;
+  if (p.duration > 0 && p.time >= Math.max(p.duration - 10, p.duration * 0.95)) return 0;
+  return p.time;
+}
+
 function destroyWatchMedia() {
   clearTimeout(hudTimer);
+  const v = document.getElementById('tv-video');
+  if (v && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
+    saveWatchProgress(state.watchItem.videoId, v.currentTime, v.duration || state.watchItem.durationSec || 0);
+  }
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
-  const v = document.getElementById('tv-video');
   if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 function closeWatch() {
@@ -960,8 +987,12 @@ async function openYtVideo(videoId, title = '', channel = '') {
     const realChannel = meta?.channel || cleanCh || (!isGeneric(stream.channel, ['youtube']) ? stream.channel : 'Creator');
     const realChId = meta?.channelId || stream.channelId || '';
     store.history = [{ videoId, title: realTitle, channel: realChannel, channelId: realChId, thumbnail: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120); saveStore();
+    const resumeSec = !stream.isLive ? getSavedResumeTime(videoId) : 0;
+    const patchedEmbed = stream.embedUrl && resumeSec > 0 && !/[?&]start=/.test(stream.embedUrl)
+      ? `${stream.embedUrl}${stream.embedUrl.includes('?') ? '&' : '?'}start=${resumeSec}`
+      : stream.embedUrl;
     state.watchItem = {
-      ...stream, title: realTitle, channel: realChannel, channelId: realChId,
+      ...stream, embedUrl: patchedEmbed, resumeSec, title: realTitle, channel: realChannel, channelId: realChId,
       avatar: meta?.avatar || stream.avatar || '',
       subscribersText: meta?.subscribersText || '',
       viewsText: meta?.viewsText || '',
@@ -1257,9 +1288,29 @@ function renderWatch() {
     const en = video.seekable?.length ? video.seekable.end(video.seekable.length - 1) - 0.5 : (video.duration || video.currentTime + 10);
     video.currentTime = Math.max(st, Math.min(en, video.currentTime + d)); sync(); bumpHud(video);
   };
-  video.addEventListener('timeupdate', sync);
+  let lastSavedAt = 0;
+  if (!isTw && !s.isLive && s.resumeSec > 0) {
+    const applyResume = () => {
+      try {
+        video.currentTime = s.resumeSec;
+        toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+      } catch {}
+    };
+    if (video.readyState >= 1) applyResume();
+    else video.addEventListener('loadedmetadata', applyResume, { once: true });
+  }
+  video.addEventListener('timeupdate', () => {
+    sync();
+    if (!isTw && !s.isLive && Date.now() - lastSavedAt > 4000) {
+      lastSavedAt = Date.now();
+      saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+    }
+  });
   video.addEventListener('play', () => { sync(); bumpHud(video); });
-  video.addEventListener('pause', () => { sync(); bumpHud(video); });
+  video.addEventListener('pause', () => {
+    sync(); bumpHud(video);
+    if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+  });
   ov.querySelector('#tvw-play').onclick = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); bumpHud(video); };
   ov.querySelector('#tvw-r30').onclick = () => seekD(-30);
   ov.querySelector('#tvw-r10').onclick = () => seekD(-10);
@@ -1413,13 +1464,23 @@ function renderLibrary() {
       </div>
     </section>
     <div class="tv-sec-title" style="margin-top:0">Watch Later (${store.watchLater.length})</div>
-    ${store.watchLater.length ? `<div class="video-grid">${store.watchLater.map(ytCardHtml).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:14px;font-size:0.9rem">Saved Watch Later videos will appear here.</div>`}
+    ${store.watchLater.length ? `<div class="tv-hist-grid">${store.watchLater.map((v) => {
+      const p = store.watchProgress?.[v.videoId];
+      const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+      const resume = getSavedResumeTime(v.videoId);
+      return `<button type="button" class="video-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}" data-yt-c="${esc(v.channel)}"><div class="tv-hist-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>${resume ? `<span class="thumb-badge">Resume ${fmtTime(resume)}</span>` : ''}${pct > 0 ? `<div class="tv-prog-track"><div class="tv-prog-fill" style="width:${pct}%"></div></div>` : ''}</div><div style="padding:2px 2px 0"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.channel)}</div></div></button>`;
+    }).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:14px;font-size:0.9rem">Saved Watch Later videos will appear here.</div>`}
     <div class="tv-sec-title">Watch History (${store.history.length})</div>
     <div class="chips-row">
       <label class="tv-file-label tv-focusable" tabindex="0">Import History (.json)<input type="file" id="tvl-imp-hist" accept=".json"></label>
       <button type="button" class="chip tv-focusable" id="tvl-clear-hist">Clear History</button>
     </div>
-    ${store.history.length ? `<div class="video-grid">${store.history.slice(0, 24).map(ytCardHtml).join('')}</div>` : `<div style="color:var(--ct-text-dim);font-size:0.9rem">Videos you watch appear here automatically.</div>`}
+    ${store.history.length ? `<div class="tv-hist-grid">${store.history.slice(0, 30).map((v) => {
+      const p = store.watchProgress?.[v.videoId];
+      const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+      const resume = getSavedResumeTime(v.videoId);
+      return `<button type="button" class="video-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}" data-yt-c="${esc(v.channel)}"><div class="tv-hist-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>${resume ? `<span class="thumb-badge">Resume ${fmtTime(resume)}</span>` : ''}${pct > 0 ? `<div class="tv-prog-track"><div class="tv-prog-fill" style="width:${pct}%"></div></div>` : ''}</div><div style="padding:2px 2px 0"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.channel)}</div></div></button>`;
+    }).join('')}</div>` : `<div style="color:var(--ct-text-dim);font-size:0.9rem">Videos you watch appear here automatically with your saved timestamp.</div>`}
   `;
   pane.querySelector('#tvl-open-subs')?.addEventListener('click', () => switchTab('subs', true));
   pane.querySelector('#tvl-open-set')?.addEventListener('click', () => switchTab('settings', true));
