@@ -1,6 +1,6 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
-  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream,
+  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream, twitchGetVod,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
@@ -103,7 +103,8 @@ const saveStore = () => {
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const avHtml = (src, name, isTw = false) => {
   const ch = esc((name || 'C').trim().charAt(0).toUpperCase());
-  return `<span class="m-av ${isTw ? 'tw' : ''}">${ch}${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+  const url = src ? (String(src).startsWith('//') ? `https:${src}` : String(src)) : '';
+  return `<span class="m-av ${isTw ? 'tw' : ''}">${ch}${url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async">` : ''}</span>`;
 };
 const editionBadge = (title) => {
   const s = String(title || '').toLowerCase();
@@ -155,8 +156,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.1.0',
-  localVersionCode: 18,
+  localVersion: '2.2.0',
+  localVersionCode: 19,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -213,7 +214,11 @@ async function installAvailableUpdate() {
   const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
   const info = state.updateInfo;
   if (!info?.url) return checkForUpdate(false);
-  if (!plugin?.downloadAndInstall) { toast('Install updates from inside the Android APK'); return; }
+  if (!plugin?.downloadAndInstall) {
+    const onIos = (window.Capacitor?.getPlatform?.() || '') === 'ios' || /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    toast(onIos ? 'Download the newest .ipa from GitHub Releases and re-sideload via AltStore / Sideloadly.' : 'Install updates from inside the Android APK');
+    return;
+  }
   state.updatePct = 0;
   state.updateStatus = `Downloading v${info.version}... 0%`;
   if (state.tab === 'settings') renderSettings();
@@ -955,19 +960,21 @@ function attachTwInfinite() {
 
 function twCardHtml(s) {
   const followed = store.twitchFollows.some((f) => f.login === s.login);
+  const live = s.isLive !== false;
   return `
-    <article class="m-card" data-tw-play="${esc(s.login)}">
-      <div class="m-thumb">
-        <img src="${esc(s.thumbnail)}" alt="" loading="lazy" decoding="async">
-        <span class="m-badge live">LIVE</span>
+    <article class="m-card" ${live ? `data-tw-play="${esc(s.login)}"` : `data-tw-prof="${esc(s.login)}"`}>
+      <div class="m-thumb" style="${live ? '' : 'background:linear-gradient(135deg,#2d145c,#141024);display:flex;align-items:center;justify-content:center'}">
+        ${live && s.thumbnail
+          ? `<img src="${esc(s.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><span class="m-badge live">LIVE</span>`
+          : `<span class="m-ch-big-av" style="width:68px;height:68px;border-width:2px;background:linear-gradient(135deg,#9147ff,#5c16c5)">${esc((s.displayName || s.login).charAt(0).toUpperCase())}${s.avatar ? `<img src="${esc(s.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}</span><span class="m-badge" style="background:rgba(145,71,255,0.85)">PROFILE</span>`}
       </div>
       <div class="m-card-info">
         <button type="button" class="m-ch-link" data-tw-prof="${esc(s.login)}" aria-label="${esc(s.displayName)} profile">${avHtml(s.avatar, s.displayName, true)}</button>
         <div style="min-width:0;flex:1">
-          <h3 class="m-card-title">${esc(s.title)}</h3>
-          <div class="m-card-meta"><button type="button" class="m-ch-link" data-tw-prof="${esc(s.login)}">${esc(s.displayName)}</button> · ${esc(s.viewersText)}</div>
+          <h3 class="m-card-title">${esc(live ? s.title : s.displayName)}</h3>
+          <div class="m-card-meta"><button type="button" class="m-ch-link" data-tw-prof="${esc(s.login)}">${esc(live ? s.displayName : `@${s.login}`)}</button> · ${esc(s.viewersText || (live ? 'LIVE' : 'Offline'))}</div>
           <div style="display:flex;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap">
-            ${s.game ? `<span class="m-game-tag" style="margin-top:0">${esc(s.game)}</span>` : ''}
+            ${s.game ? `<span class="m-game-tag" style="margin-top:0">${esc(s.game)}</span>` : (!live ? `<span class="m-game-tag" style="margin-top:0;background:var(--ct-surface-2);color:var(--ct-text-dim)">Offline · View VODs</span>` : '')}
             <button type="button" class="m-mini-follow" data-tw-prof="${esc(s.login)}" style="border-color:var(--ct-border);color:var(--ct-text-muted);background:var(--ct-surface-2)">Profile</button>
             <button type="button" class="m-mini-follow ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
           </div>
@@ -1036,7 +1043,7 @@ function renderTwitch() {
       }).join('') : `<div class="m-card-meta">Tap + Follow on any Twitch stream or enter a username above.</div>`}
     ` : `
       <form class="m-search-form" id="tw-form" style="margin-bottom:10px;height:38px">
-        <input type="search" id="tw-input" placeholder="Search streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
+        <input type="search" id="tw-input" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
         <button type="submit" class="m-pill-btn tw" style="height:28px">Find</button>
       </form>
       ${state.twCats.length ? `<div class="m-cat-strip">${state.twCats.map((c) => `
@@ -1046,7 +1053,7 @@ function renderTwitch() {
         </button>`).join('')}</div>` : ''}
       <div class="m-grid" id="m-tw-grid">${state.twStreams.map(twCardHtml).join('')}</div>
       <div id="m-tw-more-bar" style="text-align:center;padding:16px 0">
-        ${state.twHasMore && !state.twQuery ? `<button type="button" class="m-pill-btn" id="m-tw-more-btn">Load More Streams</button><div id="m-tw-sentinel" style="height:1px"></div>` : `<span class="m-card-meta">${state.twStreams.length} live streams loaded</span>`}
+        ${state.twHasMore && !state.twQuery ? `<button type="button" class="m-pill-btn" id="m-tw-more-btn">Load More Streams</button><div id="m-tw-sentinel" style="height:1px"></div>` : `<span class="m-card-meta">${state.twStreams.length} ${state.twQuery ? 'profiles/channels found' : 'live streams loaded'}</span>`}
       </div>
     `}
   `;
@@ -1081,7 +1088,8 @@ function renderTwitch() {
     e.preventDefault();
     const q = pane.querySelector('#tw-input').value.trim();
     if (!q) return loadTwitch('');
-    if (/twitch\.tv\//i.test(q)) return openTwitchStream(q);
+    if (/twitch\.tv\/videos\/\d+/i.test(q)) return openTwitchVod(q);
+    if (/twitch\.tv\//i.test(q)) return openTwitchChannel(q);
     state.twQuery = q;
     state.twHasMore = false;
     try { state.twStreams = await twitchSearch(q); renderTwitch(); } catch (err) { toast(err.message); }
@@ -1229,7 +1237,13 @@ async function openYtVideo(videoId, title = '', channel = '') {
     }
     if (realChId) {
       ytGetChannel(realChId, 'videos').then((ch) => {
-        if (state.watchItem?.videoId !== videoId || !ch?.description) return;
+        if (state.watchItem?.videoId !== videoId) return;
+        if (ch?.avatar && !state.watchItem.avatar) {
+          state.watchItem.avatar = ch.avatar;
+          const avWrap = document.getElementById('w-open-ch');
+          if (avWrap) avWrap.innerHTML = avHtml(ch.avatar, realChannel, false);
+        }
+        if (!ch?.description) return;
         state.watchItem.channelBio = ch.description;
         const bio = document.getElementById('w-bio-wrap');
         if (bio) {
@@ -1328,12 +1342,23 @@ async function openTwitchChannel(login) {
           <div class="m-thumb"><img src="${esc(ch.stream.thumbnail)}" alt=""><span class="m-badge live">LIVE</span></div>
           <div class="m-card-info"><div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(ch.stream.title)}</h3><div class="m-card-meta">${[ch.stream.game, ch.stream.viewersText].filter(Boolean).map(esc).join(' · ')}</div></div><button type="button" class="m-btn tw">Watch Live</button></div>
         </article>` : ''}
-      ${ch.vods.length ? `<div class="m-sec-head"><span>Recent Streams (${ch.vods.length})</span></div><div class="m-grid">${ch.vods.map((v) => `<article class="m-card"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${esc(v.views)}</div></div></div></article>`).join('')}</div>` : ''}
+      ${ch.vods.length ? `<div class="m-sec-head"><span>Past Streams / VODs (${ch.vods.length})</span></div><div class="m-grid">${ch.vods.map((v) => `<article class="m-card" data-tw-vod="${esc(v.id)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><span class="m-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.88)">VOD</span>${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${esc(v.views)} · Tap to watch ad-free</div></div></div></article>`).join('')}</div>` : `<div class="m-card-meta" style="padding:12px 0">No saved past streams available for this channel.</div>`}
     `;
     hideBrokenImgs(pane);
     pane.querySelector('#tch-back').onclick = goBack;
     pane.querySelector('#tch-home').onclick = goHome;
     pane.querySelector('#tch-watch-live')?.addEventListener('click', () => openTwitchStream(ch.login));
+    pane.querySelectorAll('[data-tw-vod]').forEach((el) => el.addEventListener('click', () => {
+      openTwitchVod(el.dataset.twVod, {
+        login: ch.login,
+        displayName: ch.displayName,
+        avatar: ch.avatar,
+        title: el.dataset.twVt,
+        thumbnail: el.dataset.twVth,
+        durationSec: Number(el.dataset.twVd) || 0,
+        views: el.dataset.twVv
+      });
+    }));
     pane.querySelector('#tch-follow-btn').onclick = (e) => {
       const idx = store.twitchFollows.findIndex((f) => f.login === ch.login);
       if (idx >= 0) store.twitchFollows.splice(idx, 1);
@@ -1350,6 +1375,31 @@ async function openTwitchChannel(login) {
     toast(e.message);
     pane.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="m-pill-btn" id="tch-back">${M_ICONS.back}<span>Back</span></button></div><div class="m-loading">${esc(e.message)}</div>`;
     pane.querySelector('#tch-back').onclick = goBack;
+  }
+}
+
+async function openTwitchVod(vodIdOrUrl, fallback = {}) {
+  destroyMedia();
+  document.getElementById('m-audio-el')?.pause();
+  switchTab('watch');
+  const pane = document.getElementById('pane-watch');
+  pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button><button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button><span class="m-ad-pill">Twitch VOD Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Loading ad-free past stream...</div>`;
+  pane.querySelector('#w-back').onclick = goBack;
+  pane.querySelector('#w-home').onclick = goHome;
+
+  try {
+    const stream = await twitchGetVod(vodIdOrUrl, fallback);
+    state.watchItem = stream;
+    state.watchSource = 'twitch';
+    const qList = stream.qualities || [];
+    const ecoIdx = store.ecoMode ? qList.findIndex((q) => (q.height || 0) > 0 && q.height <= 480) : -1;
+    state.watchQualityIdx = ecoIdx >= 0 ? ecoIdx : 0;
+    state.adsStripped = 0;
+    renderWatch();
+  } catch (e) {
+    pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button><button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button></div><div class="m-loading">${esc(e.message)}</div>`;
+    pane.querySelector('#w-back').onclick = goBack;
+    pane.querySelector('#w-home').onclick = goHome;
   }
 }
 
@@ -1433,11 +1483,14 @@ function renderWatch() {
     <div class="m-player-nav">
       <button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button>
       <button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button>
-      <span class="m-ad-pill" id="w-ad-pill">${isTw ? 'Twitch Ad-Free' : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span>
+      <span class="m-ad-pill" id="w-ad-pill">${isTw ? (s.isVod ? 'Twitch VOD Ad-Free' : 'Twitch Ad-Free') : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span>
     </div>
     <div class="m-player-box">
       ${s.mode === 'embed' ? `<iframe src="${esc(s.embedUrl)}" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>` : `
         <video id="w-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>
+        <button type="button" class="m-center-play" id="w-center-play" aria-label="Play or Pause">${M_ICONS.pause}</button>
+        <div class="m-seek-flash left" id="w-flash-l">« 10s</div>
+        <div class="m-seek-flash right" id="w-flash-r">10s »</div>
         <div class="m-player-controls">
           <div class="m-scrub" id="w-scrub">
             <div class="m-scrub-track">
@@ -1486,8 +1539,10 @@ function renderWatch() {
       <div style="padding:0 12px"><div class="m-sec-head"><span id="w-comments-head">Comments${s.comments?.length ? ` (${s.comments.length}${s.commentsNextToken ? '+' : ''})` : ''}</span></div></div>
       <div id="w-comments-wrap">${s.commentsLoading ? `<div class="m-card-meta" style="padding:0 12px 12px">Loading comments...</div>` : renderCommentsHtml(s.comments || [], s.commentsNextToken)}</div>
     ` : ''}
-    ${isTw
+    ${isTw && !s.isVod
       ? `<div class="m-chat-box"><div class="m-chat-head"><span>● Twitch Chat</span><span id="w-chat-status" style="color:var(--ct-text-dim)">Connecting...</span></div><div class="m-chat-list" id="w-chat-list"></div></div>`
+      : isTw && s.isVod
+      ? `<div class="m-desc-box"><div class="m-desc-meta">Past Broadcast · Ad-Free VOD</div><div class="m-desc-text">Drag the timeline line or double-tap the left/right side of the video to skip through this stream.</div></div>`
       : state.homeVideos.length ? `<div style="padding:0 12px"><div class="m-sec-head"><span>Up Next</span></div><div class="m-grid">${state.homeVideos.filter((v) => v.videoId !== s.videoId).slice(0, 6).map((v) => `<article class="m-card" data-up-yt="${esc(v.videoId)}" data-up-t="${esc(v.title)}" data-up-c="${esc(v.channel)}"><div class="m-card-info"><img src="${esc(v.thumbnail)}" class="m-track-art" style="width:96px;height:54px" alt="" loading="lazy" decoding="async"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}</div></div></div></article>`).join('')}</div></div>` : ''}
   `;
   hideBrokenImgs(pane);
@@ -1570,6 +1625,8 @@ function renderWatch() {
   const sync = () => {
     const pb = document.getElementById('w-play');
     if (pb) pb.innerHTML = video.paused ? M_ICONS.play : M_ICONS.pause;
+    const cpb = document.getElementById('w-center-play');
+    if (cpb) cpb.innerHTML = video.paused ? M_ICONS.play : M_ICONS.pause;
     const fill = document.getElementById('w-fill');
     const knob = document.getElementById('w-knob');
     if (s.isLive) {
@@ -1634,37 +1691,62 @@ function renderWatch() {
     sync();
   };
   pane.querySelector('#w-play').onclick = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+  pane.querySelector('#w-center-play')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (video.paused) video.play().catch(() => {}); else video.pause();
+    bumpCtrls();
+  });
   pane.querySelector('#w-rew').onclick = () => seekDelta(-10);
   pane.querySelector('#w-fwd').onclick = () => seekDelta(10);
   pane.querySelector('#w-mute')?.addEventListener('click', (e) => {
     video.muted = !video.muted;
     e.currentTarget.innerHTML = video.muted ? M_ICONS.mute : M_ICONS.vol;
   });
-  // Auto-hide controls after 3.5s while playing; tap video to reveal
+  const flashSeek = (side) => {
+    const el = document.getElementById(side === 'l' ? 'w-flash-l' : 'w-flash-r');
+    if (!el) return;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 480);
+  };
+  // Auto-hide controls after 3.5s while playing; tap video to reveal, double-tap sides to seek
   const ctrlEl = pane.querySelector('.m-player-controls');
+  const centerEl = pane.querySelector('#w-center-play');
   const boxEl = pane.querySelector('.m-player-box');
   const bumpCtrls = () => {
     if (!ctrlEl) return;
     ctrlEl.classList.remove('hidden');
+    centerEl?.classList.remove('hidden');
     clearTimeout(ctrlHideTimer);
-    if (!video.paused) ctrlHideTimer = setTimeout(() => ctrlEl.classList.add('hidden'), 3500);
+    if (!video.paused) ctrlHideTimer = setTimeout(() => {
+      ctrlEl.classList.add('hidden');
+      centerEl?.classList.add('hidden');
+    }, 3500);
   };
   let lastTap = 0;
+  let tapTimer = null;
   boxEl?.addEventListener('click', (e) => {
-    if (e.target.closest('.m-player-controls, button, select')) { bumpCtrls(); return; }
+    if (e.target.closest('.m-player-controls, #w-center-play, button, select')) { bumpCtrls(); return; }
     const now = Date.now();
-    if (now - lastTap < 280) {
+    if (now - lastTap < 300) {
+      clearTimeout(tapTimer);
+      lastTap = 0;
       const rect = boxEl.getBoundingClientRect();
       const x = (e.clientX - rect.left) / rect.width;
-      if (x < 0.35) { seekDelta(-10); toast('-10s'); }
-      else if (x > 0.65) { seekDelta(10); toast('+10s'); }
-      else boxEl.requestFullscreen?.().catch(() => {});
-    } else if (ctrlEl?.classList.contains('hidden')) bumpCtrls();
-    else { ctrlEl?.classList.add('hidden'); }
-    lastTap = now;
+      if (x < 0.4) { seekDelta(-10); flashSeek('l'); }
+      else if (x > 0.6) { seekDelta(10); flashSeek('r'); }
+      else { if (video.paused) video.play().catch(() => {}); else video.pause(); bumpCtrls(); }
+    } else {
+      lastTap = now;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => {
+        if (ctrlEl?.classList.contains('hidden')) bumpCtrls();
+        else { ctrlEl?.classList.add('hidden'); centerEl?.classList.add('hidden'); }
+      }, 240);
+    }
   });
   video.addEventListener('play', bumpCtrls);
-  video.addEventListener('pause', () => { clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); });
+  video.addEventListener('pause', () => { clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); centerEl?.classList.remove('hidden'); });
   pane.querySelector('#w-live')?.addEventListener('click', () => {
     if (video.seekable?.length) { video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 1); video.play().catch(() => {}); }
   });
@@ -1674,18 +1756,55 @@ function renderWatch() {
     if (document.fullscreenElement) document.exitFullscreen?.();
     else box?.requestFullscreen?.().catch(() => video.requestFullscreen?.());
   });
+  // Draggable/swipeable scrub timeline (works smoothly with touch & mouse)
   const scrub = pane.querySelector('#w-scrub');
-  scrub?.addEventListener('pointerdown', (ev) => {
-    const rect = scrub.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-    if (s.isLive && video.seekable?.length) {
-      const st = video.seekable.start(0), en = video.seekable.end(video.seekable.length - 1);
-      video.currentTime = st + pct * Math.max(1, en - st);
-    } else video.currentTime = pct * (video.duration || s.durationSec || 1);
-    sync();
-  });
+  if (scrub) {
+    let scrubbing = false;
+    const scrubTo = (clientX, commit = false) => {
+      const rect = scrub.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      const fill = document.getElementById('w-fill');
+      const knob = document.getElementById('w-knob');
+      if (fill) fill.style.width = `${pct * 100}%`;
+      if (knob) knob.style.left = `${pct * 100}%`;
+      let target = 0;
+      if (s.isLive && video.seekable?.length) {
+        const st = video.seekable.start(0), en = video.seekable.end(video.seekable.length - 1);
+        target = st + pct * Math.max(1, en - st);
+      } else {
+        target = pct * (video.duration || s.durationSec || 1);
+        const tm = document.getElementById('w-time');
+        if (tm) tm.textContent = `${fmtTime(target)} / ${fmtTime(video.duration || s.durationSec || 1)}`;
+      }
+      if (commit) {
+        try { video.currentTime = target; } catch {}
+        sync();
+      }
+      bumpCtrls();
+    };
+    scrub.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      scrubbing = true;
+      scrub.setPointerCapture?.(ev.pointerId);
+      scrubTo(ev.clientX, false);
+    });
+    scrub.addEventListener('pointermove', (ev) => {
+      if (!scrubbing) return;
+      ev.stopPropagation();
+      scrubTo(ev.clientX, false);
+    });
+    const endScrub = (ev) => {
+      if (!scrubbing) return;
+      ev.stopPropagation();
+      scrubbing = false;
+      scrub.releasePointerCapture?.(ev.pointerId);
+      scrubTo(ev.clientX, true);
+    };
+    scrub.addEventListener('pointerup', endScrub);
+    scrub.addEventListener('pointercancel', endScrub);
+  }
 
-  if (isTw) connectTwitchChat(s.login);
+  if (isTw && !s.isVod) connectTwitchChat(s.login);
 }
 
 // ---------------- SUBSCRIPTIONS TAB ----------------

@@ -3,6 +3,10 @@ android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
+ios/
+pc/node_modules/
+pc/dist/
+pc/bin/
 *.keystore
 *.jks
 .DS_Store

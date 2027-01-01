@@ -1,6 +1,6 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
-  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchGetChannel, twitchGetStream,
+  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream, twitchGetVod,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
@@ -93,7 +93,8 @@ const saveStore = () => {
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const avHtml = (src, name, isTw = false) => {
   const ch = esc((name || 'C').trim().charAt(0).toUpperCase());
-  return `<span class="tv-av ${isTw ? 'tw' : ''}">${ch}${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+  const url = src ? (String(src).startsWith('//') ? `https:${src}` : String(src)) : '';
+  return `<span class="tv-av ${isTw ? 'tw' : ''}">${ch}${url ? `<img src="${esc(url)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async">` : ''}</span>`;
 };
 
 const state = {
@@ -102,11 +103,11 @@ const state = {
   musicQuery: '', musicTab: 'search', musicTracks: [], musicQueue: [], musicIdx: -1, musicCur: null,
   activePlId: null, channelPage: null, channelTab: 'videos', channelLoading: false,
   subsFeed: [], subsCursors: [], subsFeedLoading: false, subsLoadingMore: false,
-  twTab: 'browse', twGame: '', twStreams: [], twCats: [], twFollowStatuses: {},
+  twTab: 'browse', twGame: '', twQuery: '', twStreams: [], twCats: [], twFollowStatuses: {},
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.9.0', localVersionCode: 17, latestVersion: '',
+  localVersion: '2.0.0', localVersionCode: 18, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -815,24 +816,25 @@ function attachTwObs() {
 
 function twCardHtml(s) {
   const followed = store.twitchFollows.some((f) => f.login === s.login);
+  const live = s.isLive !== false;
   return `
     <div style="display:flex;flex-direction:column;gap:4px">
-      <button type="button" class="video-card tw-card tv-focusable" data-tw-play="${esc(s.login)}">
-        <div class="thumb">
-          <img src="${esc(s.thumbnail)}" alt="" loading="lazy" decoding="async">
-          <div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>
-          <span class="thumb-badge live-pill">LIVE</span>
+      <button type="button" class="video-card tw-card tv-focusable" ${live ? `data-tw-play="${esc(s.login)}"` : `data-tw-prof="${esc(s.login)}"`}>
+        <div class="thumb" style="${live ? '' : 'background:linear-gradient(135deg,#2d145c,#141024);display:flex;align-items:center;justify-content:center'}">
+          ${live && s.thumbnail
+            ? `<img src="${esc(s.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge live-pill">LIVE</span>`
+            : `<span class="tv-ch-big-av" style="width:76px;height:76px;border-width:2px;background:linear-gradient(135deg,#9147ff,#5c16c5)">${esc((s.displayName || s.login).charAt(0).toUpperCase())}${s.avatar ? `<img src="${esc(s.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}</span><span class="thumb-badge" style="background:rgba(145,71,255,0.88)">PROFILE</span>`}
         </div>
         <div class="video-info">
           ${avHtml(s.avatar, s.displayName, true)}
           <div style="min-width:0;flex:1">
-            <h3 class="video-title">${esc(s.title)}</h3>
-            <div class="video-meta">${esc(s.displayName)} · ${esc(s.viewersText)}</div>
+            <h3 class="video-title">${esc(live ? s.title : s.displayName)}</h3>
+            <div class="video-meta">${esc(live ? s.displayName : `@${s.login}`)} · ${esc(s.viewersText || (live ? 'LIVE' : 'Offline'))}</div>
           </div>
         </div>
       </button>
       <div class="tw-card-foot" style="padding:0 10px">
-        ${s.game ? `<span class="tw-game-pill">${esc(s.game)}</span>` : '<span></span>'}
+        ${s.game ? `<span class="tw-game-pill">${esc(s.game)}</span>` : (!live ? `<span class="tw-game-pill" style="background:var(--ct-surface-2);color:var(--ct-text-dim)">Offline · VODs</span>` : '<span></span>')}
         <div style="display:flex;gap:5px">
           <button type="button" class="tw-mini-follow tv-focusable" data-tw-prof="${esc(s.login)}" style="background:var(--ct-surface);border-color:var(--ct-border);color:var(--ct-text-muted)">Profile</button>
           <button type="button" class="tw-mini-follow tv-focusable ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
@@ -873,6 +875,11 @@ function renderTwitch() {
         </div>`;
       }).join('') || `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}</div>
     ` : `
+      <form class="tv-search-row" id="twt-search-form">
+        <input type="text" class="tv-input tv-focusable" id="twt-search-inp" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
+        <button type="submit" class="chip tw tv-focusable" style="height:46px;padding:0 24px">Find</button>
+        ${state.twQuery ? `<button type="button" class="chip tv-focusable" id="twt-clear-btn" style="height:46px">Clear</button>` : ''}
+      </form>
       ${state.twCats.length ? `<div class="tv-cat-row">${state.twCats.slice(0, 18).map((c) => `
         <button type="button" class="tv-cat-card tv-focusable ${state.twGame === c.name ? 'active' : ''}" data-tw-g="${esc(c.name)}">
           <img src="${esc(c.boxArt)}" alt="" loading="lazy" decoding="async">
@@ -880,7 +887,7 @@ function renderTwitch() {
         </button>`).join('')}</div>` : ''}
       <div class="video-grid" id="tv-tw-grid">${state.twStreams.map(twCardHtml).join('')}</div>
       <div style="text-align:center;padding:24px" id="tv-tw-more">
-        ${state.twHasMore ? `<button type="button" class="chip tv-focusable" id="tv-tw-more-btn">Load More Streams</button><div id="tv-tw-sentinel" style="height:1px"></div>` : `<span style="color:var(--ct-text-dim)">Loaded ${state.twStreams.length} unique live streams</span>`}
+        ${state.twHasMore && !state.twQuery ? `<button type="button" class="chip tv-focusable" id="tv-tw-more-btn">Load More Streams</button><div id="tv-tw-sentinel" style="height:1px"></div>` : `<span style="color:var(--ct-text-dim)">${state.twStreams.length} ${state.twQuery ? 'profiles/channels found' : 'unique live streams loaded'}</span>`}
       </div>
     `}
   `;
@@ -902,6 +909,17 @@ function renderTwitch() {
     }
     renderTwitch();
   });
+  pane.querySelector('#twt-search-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const q = (pane.querySelector('#twt-search-inp').value || '').trim();
+    if (!q) return loadTwitch('');
+    if (/twitch\.tv\/videos\/\d+/i.test(q)) { openTwitchVod(q); return; }
+    if (/twitch\.tv\//i.test(q)) { openTwitchChannel(q); return; }
+    state.twQuery = q;
+    state.twHasMore = false;
+    try { state.twStreams = await twitchSearch(q); renderTwitch(); } catch (err) { toast(err.message); }
+  });
+  pane.querySelector('#twt-clear-btn')?.addEventListener('click', () => loadTwitch(''));
   pane.querySelectorAll('[data-tw-g]').forEach((b) => b.onclick = () => loadTwitch(b.dataset.twG === state.twGame ? '' : b.dataset.twG));
   pane.querySelector('#tv-tw-more-btn')?.addEventListener('click', loadMoreTwitch);
   attachTwObs();
@@ -927,7 +945,7 @@ function bindTwItems(root) {
 }
 
 async function loadTwitch(game = '') {
-  state.twGame = game; state.twTab = 'browse'; state.twNextCatIdx = 0; state.twHasMore = true;
+  state.twGame = game; state.twQuery = ''; state.twTab = 'browse'; state.twNextCatIdx = 0; state.twHasMore = true;
   const pane = document.getElementById('pane-twitch');
   pane.innerHTML = `<div class="tv-loading"><div class="tv-spinner"></div>Loading Twitch live streams...</div>`;
   try {
@@ -1106,12 +1124,21 @@ async function openTwitchChannel(login) {
           <div class="thumb"><img src="${esc(ch.stream.thumbnail)}" alt=""><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge live-pill">LIVE</span></div>
           <div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(ch.stream.title)}</h3><div class="video-meta">${[ch.stream.game, ch.stream.viewersText].filter(Boolean).map(esc).join(' · ')}</div></div></div>
         </button>` : ''}
-      ${ch.vods.length ? `<div class="tv-sec-title">Recent Streams (${ch.vods.length})</div><div class="video-grid">${ch.vods.map((v) => `<div class="video-card"><div class="thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="thumb-badge">${esc(v.duration)}</span>` : ''}</div><div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.views)}</div></div></div></div>`).join('')}</div>` : ''}
+      ${ch.vods.length ? `<div class="tv-sec-title">Past Streams / VODs (${ch.vods.length})</div><div class="video-grid">${ch.vods.map((v) => `<button type="button" class="video-card tw-card tv-focusable" data-tw-vod="${esc(v.id)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}"><div class="thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.88)">VOD</span>${v.duration ? `<span class="thumb-badge">${esc(v.duration)}</span>` : ''}</div><div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.views)} · Watch ad-free</div></div></div></button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);padding:12px 0">No saved past streams available for this channel.</div>`}
     `;
     hideBrokenImgs(pane);
     pane.querySelector('#tvtch-back').onclick = goBackTab;
     pane.querySelector('#tvtch-home').onclick = () => switchTab('home', true);
     pane.querySelector('#tvtch-watch-live')?.addEventListener('click', () => openTwitchStream(ch.login));
+    pane.querySelectorAll('[data-tw-vod]').forEach((b) => b.onclick = () => openTwitchVod(b.dataset.twVod, {
+      login: ch.login,
+      displayName: ch.displayName,
+      avatar: ch.avatar,
+      title: b.dataset.twVt,
+      thumbnail: b.dataset.twVth,
+      durationSec: Number(b.dataset.twVd) || 0,
+      views: b.dataset.twVv
+    }));
     pane.querySelector('#tvtch-follow-btn').onclick = (e) => {
       const idx = store.twitchFollows.findIndex((f) => f.login === ch.login);
       if (idx >= 0) store.twitchFollows.splice(idx, 1);
@@ -1130,6 +1157,18 @@ async function openTwitchChannel(login) {
     pane.innerHTML = `<div class="chips-row"><button type="button" class="chip tv-focusable" id="tvtch-back">← Back</button></div><div class="tv-loading">${esc(e.message)}</div>`;
     pane.querySelector('#tvtch-back').onclick = goBackTab;
   }
+}
+
+async function openTwitchVod(vodIdOrUrl, fallback = {}) {
+  lastFocused = getFocused(); destroyWatchMedia();
+  document.getElementById('tv-audio-el')?.pause();
+  state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = false;
+  const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
+  ov.innerHTML = `<div class="tv-player-area" style="display:flex;align-items:center;justify-content:center"><div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free past stream...</div></div>`;
+  try {
+    state.watchItem = await twitchGetVod(vodIdOrUrl, fallback);
+    state.watchQIdx = 0; state.adsStripped = 0; renderWatch();
+  } catch (e) { toast(e.message); closeWatch(); }
 }
 
 async function openTwitchStream(login) {
@@ -1242,7 +1281,7 @@ function renderWatch() {
             <div class="page-nav-bar" style="flex-wrap:wrap">
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-back">${ICONS.back}<span>Back</span></button>
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-home">${ICONS.home}<span>Home</span></button>
-              <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? 'Ad-Free Active' : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span></span>
+              <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? (s.isVod ? 'VOD Ad-Free' : 'Ad-Free Active') : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span></span>
               ${s.mode === 'embed' && !isTw ? `
                 <button type="button" class="page-nav-btn tv-focusable" id="tvw-info">${state.infoOpen ? 'Hide Info' : 'Info & Comments'}</button>
                 <button type="button" class="page-nav-btn tv-focusable" id="tvw-save">${store.watchLater.some((w) => w.videoId === s.videoId) ? 'Saved ✓' : 'Watch Later'}</button>
@@ -1273,7 +1312,7 @@ function renderWatch() {
               ${s.qualities?.length > 1 ? `<button type="button" class="p-btn tv-focusable" id="tvw-quality">Quality: ${esc(activeQ?.label || 'Auto')}</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-tw-prof">Profile</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn ${isFol ? '' : 'tw'} tv-focusable" id="tvw-follow">${isFol ? 'Following ✓' : '+ Follow'}</button>` : ''}
-              ${isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-chat">${state.chatOpen ? 'Hide Chat' : 'Show Chat'}</button>` : ''}
+              ${isTw && !s.isVod ? `<button type="button" class="p-btn tv-focusable" id="tvw-chat">${state.chatOpen ? 'Hide Chat' : 'Show Chat'}</button>` : ''}
             </div>
           </div>
           ${sbSegs.length ? `<div class="sb-legend"><span><i class="sb-dot" style="background:#22c55e"></i>Sponsor</span><span><i class="sb-dot" style="background:#f59e0b"></i>Self-Promo</span><span><i class="sb-dot" style="background:#06b6d4"></i>Intro</span><span><i class="sb-dot" style="background:#a855f7"></i>Outro</span></div>` : ''}
@@ -1289,7 +1328,7 @@ function renderWatch() {
         <div id="tv-comments-wrap" style="display:flex;flex-direction:column;gap:8px">${s.commentsLoading ? '<div style="color:var(--ct-text-dim);font-size:0.84rem">Loading comments...</div>' : ''}</div>
       </div>
     </aside>` : ''}
-    ${isTw ? `<aside class="live-chat-panel ${state.chatOpen ? '' : 'collapsed'}" id="tv-chat-panel"><div class="lc-head"><span><span class="live-chat-dot"></span>Twitch Chat</span><span id="tv-chat-status" style="color:var(--ct-text-dim);font-size:0.8rem">Connecting...</span></div><div class="lc-list" id="tv-chat-list"></div></aside>` : ''}
+    ${isTw && !s.isVod ? `<aside class="live-chat-panel ${state.chatOpen ? '' : 'collapsed'}" id="tv-chat-panel"><div class="lc-head"><span><span class="live-chat-dot"></span>Twitch Chat</span><span id="tv-chat-status" style="color:var(--ct-text-dim);font-size:0.8rem">Connecting...</span></div><div class="lc-list" id="tv-chat-list"></div></aside>` : ''}
   `;
 
   ov.querySelector('#tvw-back').onclick = closeWatch;
@@ -1444,7 +1483,29 @@ function renderWatch() {
     bumpHud(video);
   });
 
-  if (isTw && state.chatOpen) connectChat(s.login);
+  if (isTw && !s.isVod && state.chatOpen) connectChat(s.login);
+  const tvScrub = ov.querySelector('.scrub-track');
+  if (tvScrub) {
+    let scrubbing = false;
+    const scrubTv = (clientX, commit = false) => {
+      const rect = tvScrub.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      const fill = document.getElementById('tv-fill');
+      const knob = document.getElementById('tv-knob');
+      if (fill) fill.style.width = `${pct * 100}%`;
+      if (knob) knob.style.left = `${pct * 100}%`;
+      const target = s.isLive && video.seekable?.length
+        ? video.seekable.start(0) + pct * Math.max(1, video.seekable.end(video.seekable.length - 1) - video.seekable.start(0))
+        : pct * (video.duration || s.durationSec || 1);
+      if (commit) { try { video.currentTime = target; } catch {} sync(); }
+      bumpHud(video);
+    };
+    tvScrub.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); scrubbing = true; tvScrub.setPointerCapture?.(ev.pointerId); scrubTv(ev.clientX, false); });
+    tvScrub.addEventListener('pointermove', (ev) => { if (!scrubbing) return; ev.stopPropagation(); scrubTv(ev.clientX, false); });
+    const endTvScrub = (ev) => { if (!scrubbing) return; ev.stopPropagation(); scrubbing = false; tvScrub.releasePointerCapture?.(ev.pointerId); scrubTv(ev.clientX, true); };
+    tvScrub.addEventListener('pointerup', endTvScrub);
+    tvScrub.addEventListener('pointercancel', endTvScrub);
+  }
   setFocus(ov.querySelector('#tvw-play'), false);
   bumpHud(video);
 }

@@ -164,7 +164,7 @@ function walkVideos(node, out = [], seen = new Set()) {
         title: extractRuns(v.title),
         channel: extractRuns(v.ownerText || v.longBylineText),
         channelId: v.ownerText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '',
-        avatar: v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url || '',
+        avatar: (v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url || '').replace(/^\/\//, 'https://'),
         thumbnail: `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`,
         duration: isLive ? 'LIVE' : dur,
         isLive,
@@ -585,21 +585,34 @@ export async function twitchBrowse(game = '', sort = 'VIEWER_COUNT') {
 }
 
 export async function twitchSearch(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
   const d = await twitchGql(
-    `query($q: String!) { searchFor(userQuery: $q, platform: "web") { channels { items { login displayName profileImageURL(width: 70) followers { totalCount } stream { id title viewersCount game { displayName name } previewImageURL(width: 440, height: 248) } } } } }`,
-    { q: query }
+    `query($q: String!) { searchUsers(userQuery: $q, first: 20) { edges { node { login displayName description profileImageURL(width: 150) followers { totalCount } stream { id title viewersCount game { displayName name } previewImageURL(width: 440, height: 248) } } } } }`,
+    { q }
   );
-  const items = d?.searchFor?.channels?.items || [];
-  return items.filter((c) => c.stream).map((c) => ({
+  const edges = d?.searchUsers?.edges || [];
+  const mapped = edges.map(({ node: c }) => ({
     login: c.login,
     displayName: c.displayName || c.login,
     avatar: c.profileImageURL || '',
-    title: c.stream.title || '',
-    game: c.stream.game?.displayName || c.stream.game?.name || '',
-    viewersText: `${fmtCount(c.stream.viewersCount)} watching`,
-    thumbnail: c.stream.previewImageURL || '',
-    isLive: true
+    bio: c.description || '',
+    followersText: c.followers?.totalCount != null ? `${fmtCount(c.followers.totalCount)} followers` : '',
+    title: c.stream?.title || c.description || `${c.displayName || c.login} Profile`,
+    game: c.stream?.game?.displayName || c.stream?.game?.name || '',
+    viewersText: c.stream ? `${fmtCount(c.stream.viewersCount)} watching` : (c.followers?.totalCount != null ? `${fmtCount(c.followers.totalCount)} followers` : 'Offline'),
+    thumbnail: c.stream?.previewImageURL || '',
+    isLive: Boolean(c.stream)
   }));
+  const ql = q.toLowerCase();
+  mapped.sort((a, b) => {
+    const ae = a.login === ql ? 2 : a.login.startsWith(ql) ? 1 : 0;
+    const be = b.login === ql ? 2 : b.login.startsWith(ql) ? 1 : 0;
+    if (ae !== be) return be - ae;
+    if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
+    return 0;
+  });
+  return mapped;
 }
 
 export async function twitchGetChannel(loginRaw) {
@@ -629,9 +642,74 @@ export async function twitchGetChannel(loginRaw) {
       id: node.id,
       title: node.title || 'Broadcast',
       duration: node.lengthSeconds ? fmtTime(node.lengthSeconds) : '',
+      durationSec: Number(node.lengthSeconds) || 0,
       views: node.viewCount != null ? `${fmtCount(node.viewCount)} views` : '',
       thumbnail: node.previewThumbnailURL || ''
     }))
+  };
+}
+
+export async function twitchGetVod(vodIdRaw, fallback = {}) {
+  const vodId = String(vodIdRaw || '').trim().replace(/^.*twitch\.tv\/videos\//i, '').split(/[/?#]/)[0];
+  if (!/^\d+$/.test(vodId)) throw new Error('Invalid Twitch VOD ID.');
+  let meta = null;
+  try {
+    const d = await twitchGql(
+      `query($id: ID!) { video(id: $id) { id title lengthSeconds viewCount previewThumbnailURL(width: 640, height: 360) owner { login displayName profileImageURL(width: 100) } game { displayName name } } }`,
+      { id: vodId }
+    );
+    meta = d?.video || null;
+  } catch {}
+
+  let tok = null;
+  for (const playerType of activeRules.twitchPlayerTypes) {
+    try {
+      const td = await twitchGql(
+        `query($id: ID!, $playerType: String!) { videoPlaybackAccessToken(id: $id, params: { platform: "web", playerBackend: "mediaplayer", playerType: $playerType }) { value signature } }`,
+        { id: vodId, playerType }
+      );
+      if (td?.videoPlaybackAccessToken?.value) { tok = td.videoPlaybackAccessToken; break; }
+    } catch {}
+  }
+  if (!tok) throw new Error('Could not get Twitch VOD playback token.');
+
+  const qs = new URLSearchParams({ allow_source: 'true', allow_audio_only: 'true', p: String(Math.floor(Math.random() * 999999)), player: 'twitchweb', sig: tok.signature, token: tok.value });
+  const rawMaster = await httpText(`https://usher.ttvnw.net/vod/${encodeURIComponent(vodId)}.m3u8?${qs}`);
+  const lines = rawMaster.split(/\r?\n/);
+  const names = new Map();
+  const qualities = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    if (l.startsWith('#EXT-X-MEDIA:')) {
+      const g = (l.match(/GROUP-ID="([^"]+)"/) || [])[1];
+      const n = (l.match(/NAME="([^"]+)"/) || [])[1];
+      if (g && n) names.set(g, n);
+    } else if (l.startsWith('#EXT-X-STREAM-INF:')) {
+      const url = (lines[i + 1] || '').trim();
+      if (!/^https?:\/\//i.test(url)) continue;
+      const g = (l.match(/VIDEO="([^"]+)"/) || [])[1] || '';
+      const h = Number((l.match(/RESOLUTION=\d+x(\d+)/) || [])[1]) || 0;
+      qualities.push({ label: names.get(g) || (h ? `${h}p` : 'Audio'), height: h, videoUrl: url, isHls: true });
+    }
+  }
+  qualities.sort((a, b) => b.height - a.height);
+  if (!qualities.length) throw new Error('No playable Twitch VOD qualities found.');
+
+  const owner = meta?.owner || {};
+  return {
+    ok: true,
+    isVod: true,
+    isLive: false,
+    vodId,
+    login: owner.login || fallback.login || '',
+    displayName: owner.displayName || fallback.displayName || owner.login || 'Twitch',
+    avatar: owner.profileImageURL || fallback.avatar || '',
+    title: meta?.title || fallback.title || 'Past Broadcast',
+    game: meta?.game?.displayName || meta?.game?.name || '',
+    viewersText: meta?.viewCount != null ? `${fmtCount(meta.viewCount)} views` : (fallback.views || 'VOD'),
+    durationSec: Number(meta?.lengthSeconds || fallback.durationSec) || 0,
+    thumbnail: meta?.previewThumbnailURL || fallback.thumbnail || '',
+    qualities
   };
 }
 

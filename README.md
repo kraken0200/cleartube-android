@@ -2,12 +2,12 @@
 
 **Ad-free, deeply customizable YouTube, YouTube Music, and Twitch — with Live DVR rewind, real-time chat, and zero login required.**
 
-Built for **Android phones/tablets**, **Google TV / Android TV (including Onn 4K)**, and **Amazon Fire TV / Firestick**.
+Built for **Android phones/tablets**, **Apple iPhone/iPad (`.ipa`)**, **Google TV / Android TV (including Onn 4K)**, **Amazon Fire TV / Firestick**, and **Windows PC**.
 
-![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Google%20TV%20%7C%20Firestick-ff4558?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20TV%20%7C%20Windows-ff4558?style=flat-square)
 ![Ad-Free](https://img.shields.io/badge/Ads-Blocked-22c55e?style=flat-square)
 ![Account](https://img.shields.io/badge/Login-Not%20Required-5b8cff?style=flat-square)
-![Twitch](https://img.shields.io/badge/Twitch-Live%20%2B%20Chat-9147ff?style=flat-square)
+![Twitch](https://img.shields.io/badge/Twitch-Live%20%2B%20VODs%20%2B%20Chat-9147ff?style=flat-square)
 
 ---
 
@@ -15,11 +15,14 @@ Built for **Android phones/tablets**, **Google TV / Android TV (including Onn 4K
 
 Pick the version for your device from the latest automated release (**[Releases Page](https://github.com/kraken0200/cleartube-android/releases)**):
 
-| Device | Direct APK Download |
+| Device | Direct Download |
 | :--- | :--- |
 | **Android Phone / Tablet** | [ClearTube-Android.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Android.apk) |
+| **Apple iPhone / iPad (Unsigned `.ipa`)** | [ClearTube-iOS-Unsigned.ipa](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa) |
 | **Google TV / Android TV / Onn Stick** | [ClearTube-GoogleTV.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-GoogleTV.apk) |
 | **Amazon Fire TV / Firestick** | [ClearTube-Firestick.apk](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Firestick.apk) |
+| **Windows PC (Installer)** | [ClearTube-Windows-Setup.exe](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Setup.exe) |
+| **Windows PC (Portable)** | [ClearTube-Windows-Portable.exe](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Portable.exe) |
 
 > **Tip for TV users:** Paste either TV link into [go.aftvnews.com](https://go.aftvnews.com) to generate a short numeric code for the **Downloader** app.
 
@@ -63,6 +66,14 @@ Pick the version for your device from the latest automated release (**[Releases 
    ```
 4. Click **Install** and launch **ClearTube TV**!
 
+### Apple iPhone / iPad (`.ipa` Sideload)
+1. Download **[ClearTube-iOS-Unsigned.ipa](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa)**.
+2. Because Apple doesn't allow direct Safari `.ipa` installs without an App Store listing, sideload it using **AltStore**, **SideStore**, or **Sideloadly** with your own free Apple ID (refreshes every 7 days) — or **TrollStore** on supported older iOS versions.
+
+### Windows PC (`.exe`)
+1. Download **[ClearTube-Windows-Setup.exe](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Setup.exe)** (installer) or **[ClearTube-Windows-Portable.exe](https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Portable.exe)** (no install needed).
+2. If Windows SmartScreen appears on first launch, click **More info → Run anyway** (normal for unsigned free open-source builds).
+
 ---
 
 ## Privacy & Security
@@ -70,14 +81,15 @@ Pick the version for your device from the latest automated release (**[Releases 
 - **100% Local Data** — Follows, Watch History, Watch Later, Likes, and theme settings are stored only on your own device.
 - **Zero Login / Zero Passwords** — Never asks for your Google or Twitch password.
 - **No Tracking or Telemetry** — Zero analytics SDKs, zero backend servers, and WebView remote debugging disabled in release builds.
-- **Automated Open Builds** — Every APK is compiled directly from this source code via GitHub Actions (`.github/workflows/build-android.yml`).
+- **Automated Open Builds** — Every APK, `.ipa`, and `.exe` is compiled directly from this source code via GitHub Actions (`.github/workflows/build-android.yml`).
 
 ---
 
 ## Project Structure
 
-- `/` — **ClearTube Android** (Phone & Tablet, Capacitor 7)
+- `/` — **ClearTube Mobile** (Android & iOS, Capacitor 7)
 - `/tv` — **ClearTube TV** (Google TV & Amazon Firestick, Capacitor 7 + Leanback + D-Pad navigation)
-- `/.github/workflows/build-android.yml` — Automated CI workflow building and publishing all 3 APKs
+- `/pc` — **ClearTube Desktop** (Windows PC, Electron + `yt-dlp` + `@ghostery/adblocker-electron`)
+- `/.github/workflows/build-android.yml` — Automated CI workflow building and publishing all platforms
 
-*Note: APKs built by GitHub Actions use standard debug signing for easy personal sideloading, so Android/Firestick will show the normal "Unknown app" prompt on first install.*
+*Note: Android & TV APKs are signed with a permanent release keystore via GitHub Secrets so in-app updates install seamlessly without signature errors. iOS `.ipa` and Windows `.exe` builds are unsigned.*

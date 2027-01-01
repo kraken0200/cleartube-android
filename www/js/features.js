@@ -580,6 +580,9 @@ export async function ytGetWatchMeta(videoId) {
   const sec = res.find((x) => x.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer || {};
   const owner = sec?.owner?.videoOwnerRenderer || {};
   const channelId = owner?.navigationEndpoint?.browseEndpoint?.browseId || '';
+  let rawAv = owner?.thumbnail?.thumbnails?.slice(-1)[0]?.url
+    || sec?.owner?.videoOwnerRenderer?.thumbnail?.thumbnails?.[0]?.url || '';
+  if (rawAv && rawAv.startsWith('//')) rawAv = `https:${rawAv}`;
   const meta = {
     title: runs(pri.title) || '',
     viewsText: pri?.viewCount?.videoViewCountRenderer?.viewCount?.simpleText
@@ -587,7 +590,7 @@ export async function ytGetWatchMeta(videoId) {
     dateText: pri?.dateText?.simpleText || runs(pri?.relativeDateText) || '',
     channel: runs(owner.title) || '',
     channelId,
-    avatar: owner?.thumbnail?.thumbnails?.slice(-1)[0]?.url || '',
+    avatar: rawAv,
     subscribersText: owner?.subscriberCountText?.simpleText || runs(owner?.subscriberCountText) || '',
     description: sec?.attributedDescription?.content || runs(sec?.description) || '',
     commentsToken: findCommentsToken(next),

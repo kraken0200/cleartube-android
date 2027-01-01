@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en" data-theme="obsidian" data-density="comfortable" data-sidebar="expanded">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https: blob: wss://irc-ws.chat.twitch.tv http://127.0.0.1:*; img-src 'self' data: https: file:; media-src 'self' https: blob: data: file: http://127.0.0.1:*; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClearTube</title>
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/shell.css">
+  <link rel="stylesheet" href="./styles/canvas.css">
+  <link rel="stylesheet" href="./styles/drawer.css">
+  <link rel="stylesheet" href="./styles/music.css">
+  <link rel="stylesheet" href="./styles/twitch.css">
+  <style id="ct-user-css"></style>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Custom Frameless Title Bar -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <button class="icon-btn" id="btn-sidebar-toggle" title="Cycle Sidebar (Ctrl+B)" aria-label="Toggle sidebar"></button>
+        <div class="brand" id="btn-brand-home" title="ClearTube Home">
+          <img src="../../assets/icon.svg" alt="" class="brand-logo" width="22" height="22">
+          <span class="brand-name">ClearTube</span>
+          <span class="phase-pill">v2.8.2</span>
+        </div>
+        <div class="nav-arrows">
+          <button class="icon-btn" id="btn-nav-back" title="Back (Alt+Left)" aria-label="Back"></button>
+          <button class="icon-btn" id="btn-nav-forward" title="Forward (Alt+Right)" aria-label="Forward"></button>
+          <button class="icon-btn" id="btn-nav-home" title="Home (Alt+Home)" aria-label="Home"></button>
+          <button class="icon-btn" id="btn-nav-reload" title="Refresh" aria-label="Refresh"></button>
+        </div>
+      </div>
+
+      <div class="titlebar-center" style="position:relative">
+        <form class="omnibox" id="omnibox-form" autocomplete="off">
+          <span class="omnibox-icon" id="omnibox-icon"></span>
+          <input
+            type="text"
+            id="omnibox-input"
+            class="omnibox-input"
+            placeholder="Search YouTube or paste a video URL..."
+            aria-label="Search YouTube"
+          >
+          <kbd class="omnibox-kbd">Ctrl K</kbd>
+        </form>
+        <div class="omnibox-dropdown" id="omnibox-dropdown" role="listbox" aria-label="Search suggestions"></div>
+      </div>
+
+      <div class="titlebar-right">
+        <button class="shield-pill" id="btn-shield" title="Ad-Free Engine Status">
+          <span class="shield-icon" id="shield-icon"></span>
+          <span class="shield-label">Ad-Free</span>
+          <span class="shield-dot" id="shield-dot"></span>
+        </button>
+
+        <button class="icon-btn" id="btn-mini-toggle" title="Floating Mini-Player (Ctrl+Shift+M)" aria-label="Mini player"></button>
+        <button class="icon-btn" id="btn-zen-toggle" title="Zen Focus Mode (Ctrl+Shift+Z)" aria-label="Toggle Zen mode"></button>
+        <button class="icon-btn" id="btn-customize" title="Customize ClearTube (Ctrl+,)" aria-label="Open customization studio"></button>
+
+        <div class="win-controls" aria-label="Window controls">
+          <button class="win-btn" id="win-min" title="Minimize" aria-label="Minimize"></button>
+          <button class="win-btn" id="win-max" title="Maximize" aria-label="Maximize"></button>
+          <button class="win-btn win-btn-close" id="win-close" title="Close" aria-label="Close"></button>
+        </div>
+      </div>
+      <div class="load-bar" id="load-bar" aria-hidden="true"></div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <aside class="sidebar" id="sidebar" aria-label="Navigation">
+        <div class="sidebar-group">
+          <button class="nav-item active" data-view="home" title="Home">
+            <span class="nav-icon" data-icon="home"></span>
+            <span class="nav-label">Home</span>
+          </button>
+          <button class="nav-item" data-view="watch" title="Now Playing">
+            <span class="nav-icon" data-icon="playCircle"></span>
+            <span class="nav-label">Now Playing</span>
+          </button>
+          <button class="nav-item nav-shorts" data-view="shorts" title="Shorts">
+            <span class="nav-icon" data-icon="flame"></span>
+            <span class="nav-label">Shorts</span>
+          </button>
+          <button class="nav-item" data-view="music" title="YouTube Music (Ad-Free)">
+            <span class="nav-icon" data-icon="music"></span>
+            <span class="nav-label">Music</span>
+          </button>
+          <button class="nav-item nav-twitch" data-view="twitch" title="Twitch Live Streams (Ad-Free)">
+            <span class="nav-icon" data-icon="twitch"></span>
+            <span class="nav-label">Twitch</span>
+          </button>
+          <button class="nav-item" data-view="subscriptions" title="Subscriptions">
+            <span class="nav-icon" data-icon="layers"></span>
+            <span class="nav-label">Subscriptions</span>
+          </button>
+        </div>
+
+        <div class="sidebar-divider"></div>
+
+        <div class="sidebar-group">
+          <div class="sidebar-heading">Library</div>
+          <button class="nav-item" data-view="library" title="Your Library">
+            <span class="nav-icon" data-icon="library"></span>
+            <span class="nav-label">Your Library</span>
+          </button>
+          <button class="nav-item" data-view="history" title="Watch History">
+            <span class="nav-icon" data-icon="clock"></span>
+            <span class="nav-label">History</span>
+          </button>
+          <button class="nav-item" data-view="playlists" title="Playlists">
+            <span class="nav-icon" data-icon="list"></span>
+            <span class="nav-label">Playlists</span>
+          </button>
+          <button class="nav-item" data-view="downloads" title="Offline Downloads">
+            <span class="nav-icon" data-icon="download"></span>
+            <span class="nav-label">Downloads</span>
+          </button>
+        </div>
+
+        <div class="sidebar-divider"></div>
+
+        <div class="sidebar-group sidebar-channels" id="sidebar-channels">
+          <div class="sidebar-heading">Followed Channels</div>
+          <div id="sidebar-channels-filter-wrap" style="padding:0 4px 6px;display:none">
+            <input type="text" id="sidebar-ch-filter" class="local-input" style="width:100%;height:26px;font-size:0.74em;padding:0 8px" placeholder="Filter channels...">
+          </div>
+          <div id="sidebar-channels-list"></div>
+          <div id="sidebar-twitch-wrap" style="margin-top:10px;display:none">
+            <div class="sidebar-heading">Followed Twitch</div>
+            <div id="sidebar-twitch-list"></div>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <button class="nav-item nav-customize-cta" id="btn-sidebar-customize" title="Customize Studio">
+            <span class="nav-icon" data-icon="palette"></span>
+            <span class="nav-label">Customize Studio</span>
+          </button>
+          <button class="nav-item" data-view="roadmap" title="Roadmap">
+            <span class="nav-icon" data-icon="sparkles"></span>
+            <span class="nav-label">Roadmap</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- 100% Pure Native ClearTube Stage -->
+      <main class="stage" id="stage" tabindex="-1">
+        <div class="ambient-glow" id="ambient-glow" aria-hidden="true"></div>
+        <div class="stage-scroll" id="stage-scroll">
+          <div class="view-pane active" id="pane-home"></div>
+          <div class="view-pane" id="pane-watch"></div>
+          <div class="view-pane" id="pane-channel"></div>
+          <div class="view-pane" id="pane-shorts"></div>
+          <div class="view-pane" id="pane-music"></div>
+          <div class="view-pane" id="pane-twitch"></div>
+          <div class="view-pane" id="pane-subscriptions"></div>
+          <div class="view-pane" id="pane-library"></div>
+          <div class="view-pane" id="pane-history"></div>
+          <div class="view-pane" id="pane-playlists"></div>
+          <div class="view-pane" id="pane-downloads"></div>
+          <div class="view-pane" id="pane-roadmap"></div>
+        </div>
+
+        <button class="zen-exit-pill" id="btn-zen-exit" title="Exit Zen Mode (Esc)">
+          <span id="zen-exit-icon"></span>
+          <span>Exit Zen Mode</span>
+        </button>
+
+        <button class="fs-exit-pill" id="btn-fs-exit" title="Exit Fullscreen (Esc or F)">
+          <span id="fs-exit-icon"></span>
+          <span>Exit Fullscreen</span>
+        </button>
+
+        <div class="mini-top-bar" id="mini-top-bar">
+          <div class="mini-drag-zone" id="mini-drag-zone" title="Drag Mini-Player">
+            <span class="mini-drag-grip">⋮⋮</span>
+            <span class="mini-drag-title" id="mini-drag-title">ClearTube Mini</span>
+          </div>
+          <div class="mini-controls-bar" id="mini-controls-bar">
+            <button type="button" class="mini-ctrl-btn" id="btn-mini-play" title="Play / Pause"></button>
+            <button type="button" class="mini-ctrl-btn" id="btn-mini-next" title="Next Video"></button>
+            <button type="button" class="mini-ctrl-btn" id="btn-mini-mute" title="Mute / Unmute"></button>
+            <button type="button" class="mini-ctrl-btn mini-ctrl-expand" id="btn-mini-expand" title="Expand to full window (Ctrl+Shift+M)">
+              <span id="mini-expand-icon"></span>
+              <span>Expand</span>
+            </button>
+          </div>
+        </div>
+
+        <button class="back-top-pill" id="btn-back-top" title="Scroll back to top">↑ Top</button>
+      </main>
+
+      <!-- Customization Studio Drawer -->
+      <aside class="drawer" id="drawer" aria-label="Customization Studio" aria-hidden="true">
+        <div class="drawer-header">
+          <div class="drawer-title-group">
+            <span class="drawer-title-icon" id="drawer-title-icon"></span>
+            <div>
+              <h2 class="drawer-title">Customization Studio</h2>
+              <p class="drawer-subtitle">All changes apply live &amp; persist automatically</p>
+            </div>
+          </div>
+          <button class="icon-btn" id="btn-drawer-close" title="Close Studio (Esc)" aria-label="Close drawer"></button>
+        </div>
+
+        <div class="drawer-tabs" role="tablist" id="drawer-tabs">
+          <button class="drawer-tab active" data-tab="appearance" role="tab">Appearance</button>
+          <button class="drawer-tab" data-tab="layout" role="tab">Layout</button>
+          <button class="drawer-tab" data-tab="playback" role="tab">Playback</button>
+          <button class="drawer-tab" data-tab="music" role="tab">Music</button>
+          <button class="drawer-tab" data-tab="shield" role="tab">Engine</button>
+          <button class="drawer-tab" data-tab="profiles" role="tab">Profiles</button>
+          <button class="drawer-tab" data-tab="advanced" role="tab">CSS</button>
+        </div>
+
+        <div class="drawer-body" id="drawer-body"></div>
+      </aside>
+    </div>
+
+    <!-- Persistent Global Ad-Free Music Player Dock -->
+    <div class="music-dock" id="music-dock" aria-label="Music Player Dock">
+      <div class="m-dock-left" id="m-dock-open-now" title="Open Music Now Playing">
+        <img src="" alt="" class="m-dock-art" id="m-dock-art">
+        <div class="m-dock-meta">
+          <div class="m-dock-title" id="m-dock-title">—</div>
+          <div class="m-dock-artist" id="m-dock-artist">—</div>
+        </div>
+      </div>
+      <div class="m-dock-center">
+        <div class="m-dock-btns">
+          <button type="button" class="m-icon-btn" id="m-dock-shuffle" title="Shuffle"></button>
+          <button type="button" class="m-icon-btn" id="m-dock-prev" title="Previous"></button>
+          <button type="button" class="m-dock-play" id="m-dock-play" title="Play / Pause"></button>
+          <button type="button" class="m-icon-btn" id="m-dock-next" title="Next"></button>
+          <button type="button" class="m-icon-btn m-repeat-badge" id="m-dock-repeat" data-repeat="off" title="Repeat"></button>
+        </div>
+        <div class="m-dock-scrub-row">
+          <span id="m-dock-cur">0:00</span>
+          <input type="range" class="m-scrub-range" id="m-dock-scrub" min="0" max="100" step="0.1" value="0">
+          <span id="m-dock-dur">0:00</span>
+        </div>
+      </div>
+      <div class="m-dock-right">
+        <button type="button" class="m-icon-btn" id="m-dock-like" title="Like Song"></button>
+        <button type="button" class="m-icon-btn" id="m-dock-lyrics" title="Lyrics"></button>
+        <button type="button" class="m-icon-btn" id="m-dock-dl" title="Download M4A"></button>
+        <button type="button" class="m-icon-btn" id="m-dock-mute" title="Mute"></button>
+        <input type="range" class="m-dock-vol" id="m-dock-vol" min="0" max="1" step="0.02" value="0.85">
+        <button type="button" class="m-icon-btn" id="m-dock-close" title="Stop &amp; Hide Music Bar"></button>
+      </div>
+      <audio id="ct-music-audio" preload="auto"></audio>
+    </div>
+
+    <!-- Bottom Status Strip -->
+    <footer class="statusbar" id="statusbar">
+      <div class="status-left">
+        <span class="status-item status-ok">
+          <span class="status-dot"></span>
+          <span id="status-engine">Native Player · yt-dlp</span>
+        </span>
+        <span class="status-sep"></span>
+        <span class="status-item" id="status-theme">Theme: Obsidian</span>
+      </div>
+      <div class="status-right">
+        <span class="status-item" id="status-sleep" style="display:none;color:var(--ct-accent);font-weight:600"></span>
+        <span class="status-item" id="status-shield">Zero Ads · Local Mode</span>
+        <span class="status-sep"></span>
+        <button class="status-link" id="status-btn-shortcuts" title="Keyboard Shortcuts (?)">? Keys</button>
+        <span class="status-sep"></span>
+        <button class="status-link" id="status-btn-palette" title="Open Command Palette">Ctrl+K Commands</button>
+        <span class="status-sep"></span>
+        <span class="status-item" id="status-version">v2.8.2</span>
+      </div>
+    </footer>
+
+    <!-- Engine Quick Popover -->
+    <div class="popover" id="shield-popover" aria-hidden="true">
+      <div class="popover-header">
+        <div class="popover-title-row">
+          <span id="popover-shield-icon"></span>
+          <strong>ClearTube Ad-Free Engine</strong>
+        </div>
+        <span class="popover-badge" id="popover-shield-badge">Active</span>
+      </div>
+      <p class="popover-desc">Direct video streams are extracted by <strong>yt-dlp</strong> — zero YouTube ad scripts, zero trackers, zero sign-in popups.</p>
+      <div class="popover-stats">
+        <div class="popover-stat">
+          <span class="stat-val" id="stat-saved">0s</span>
+          <span class="stat-key">SB Time Saved</span>
+        </div>
+        <div class="popover-stat">
+          <span class="stat-val" id="stat-ytdlp">...</span>
+          <span class="stat-key">yt-dlp Version</span>
+        </div>
+      </div>
+      <div class="popover-toggles" id="popover-toggles"></div>
+      <div class="popover-actions">
+        <button type="button" class="btn btn-primary" id="popover-btn-update" style="width:100%;justify-content:center">Update yt-dlp Engine</button>
+      </div>
+    </div>
+
+    <!-- Command Palette (Ctrl+K) -->
+    <div class="modal-backdrop" id="palette-backdrop" aria-hidden="true">
+      <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+        <div class="palette-input-row">
+          <span id="palette-search-icon"></span>
+          <input type="text" id="palette-input" placeholder="Search commands, themes, or videos..." autocomplete="off">
+          <kbd class="omnibox-kbd">Esc</kbd>
+        </div>
+        <div class="palette-list" id="palette-list"></div>
+      </div>
+    </div>
+
+    <!-- Import YouTube Account Modal (Google Takeout) -->
+    <div class="modal-backdrop" id="import-backdrop" aria-hidden="true">
+      <div class="palette" style="max-width:520px" role="dialog" aria-modal="true" aria-label="Import YouTube Account">
+        <div class="drawer-header">
+          <div class="drawer-title-group">
+            <span class="drawer-title-icon" id="import-modal-icon"></span>
+            <div>
+              <h2 class="drawer-title">Import YouTube Account</h2>
+              <p class="drawer-subtitle">Bring all your subscriptions &amp; watch history into ClearTube</p>
+            </div>
+          </div>
+          <button class="icon-btn" id="btn-import-close" title="Close" aria-label="Close"></button>
+        </div>
+        <div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+          <div class="info-note">
+            <strong>100% private &amp; no password needed:</strong> Export your YouTube data once from <strong>Google Takeout</strong>, then pick the files below.
+          </div>
+          <ol style="margin:0;padding-left:20px;color:var(--ct-text-muted);font-size:0.83em;display:flex;flex-direction:column;gap:5px">
+            <li>Open Google Takeout (only <strong>YouTube and YouTube Music</strong> is selected).</li>
+            <li>Click <strong>Next step → Create export</strong> and unzip the download.</li>
+            <li>Import <code>subscriptions.csv</code> and/or <code>watch-history.json</code> (or <code>.html</code>) below.</li>
+          </ol>
+          <button type="button" class="btn" id="btn-open-takeout" style="justify-content:center">Open Google Takeout in Browser ↗</button>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="btn-modal-import-subs" style="justify-content:center">Import Subscriptions (.csv)</button>
+            <button type="button" class="btn btn-primary" id="btn-modal-import-hist" style="justify-content:center">Import Watch History</button>
+          </div>
+          <div id="import-modal-status" class="video-meta" style="text-align:center"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Import YouTube Music Playlist Modal -->
+    <div class="modal-backdrop" id="music-import-backdrop" aria-hidden="true">
+      <div class="palette" style="max-width:540px" role="dialog" aria-modal="true" aria-label="Import YouTube Music Playlist">
+        <div class="drawer-header">
+          <div class="drawer-title-group">
+            <span class="drawer-title-icon" id="music-import-modal-icon"></span>
+            <div>
+              <h2 class="drawer-title">Import YouTube Music Playlist</h2>
+              <p class="drawer-subtitle">Public/Unlisted URL (all songs) or Private Google Takeout CSV</p>
+            </div>
+          </div>
+          <button class="icon-btn" id="btn-music-import-close" title="Close" aria-label="Close"></button>
+        </div>
+        <div style="padding:16px;display:flex;flex-direction:column;gap:14px">
+          <form id="modal-mpl-url-form" style="display:flex;flex-direction:column;gap:8px">
+            <label style="font-size:0.8em;font-weight:700;color:var(--ct-text-muted)">Option 1 · Paste Playlist URL or ID (Public / Unlisted)</label>
+            <div style="display:flex;gap:8px">
+              <input type="text" id="modal-mpl-url-input" class="local-input" style="flex:1" placeholder="https://music.youtube.com/playlist?list=PL...">
+              <button type="submit" class="btn btn-primary" id="btn-modal-mpl-url-submit">Import All</button>
+            </div>
+          </form>
+
+          <div style="height:1px;background:var(--ct-border)"></div>
+
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <label style="font-size:0.8em;font-weight:700;color:var(--ct-text-muted)">Option 2 · Private Playlists from Google Takeout (.csv)</label>
+            <p class="video-meta" style="margin:0">In Google Takeout, export <strong>playlists</strong> or <strong>music-library-songs.csv</strong>, then pick one or more CSV files below. Titles &amp; artwork fill in automatically!</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary" id="btn-modal-mpl-csv" style="justify-content:center">Select Playlist CSV(s)</button>
+              <button type="button" class="btn" id="btn-modal-mpl-takeout" style="justify-content:center">Open Takeout ↗</button>
+            </div>
+          </div>
+
+          <div id="music-import-status" class="video-meta" style="text-align:center;min-height:18px"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard Shortcuts Cheat Sheet (?) -->
+    <div class="modal-backdrop" id="shortcuts-backdrop" aria-hidden="true">
+      <div class="palette" style="max-width:460px" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+        <div class="drawer-header">
+          <div class="drawer-title-group">
+            <span class="drawer-title-icon" id="shortcuts-modal-icon"></span>
+            <div>
+              <h2 class="drawer-title">Keyboard Shortcuts</h2>
+              <p class="drawer-subtitle">Navigate &amp; control ClearTube fast</p>
+            </div>
+          </div>
+          <button class="icon-btn" id="btn-shortcuts-close" title="Close"></button>
+        </div>
+        <div style="padding:14px 16px;display:flex;flex-direction:column;gap:6px">
+          <div class="toggle-row"><span class="toggle-label">Play / Pause</span><kbd class="omnibox-kbd">Space / K</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Seek ±5s / ±10s</span><kbd class="omnibox-kbd">←/→ · J/L</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Mute / Fullscreen</span><kbd class="omnibox-kbd">M / F</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Toggle Captions (CC)</span><kbd class="omnibox-kbd">C</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Speed Slower / Faster</span><kbd class="omnibox-kbd">[ / ]</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Volume Control</span><kbd class="omnibox-kbd">Mouse Wheel</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Floating Mini-Player</span><kbd class="omnibox-kbd">Ctrl+Shift+M</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Zen Focus Mode</span><kbd class="omnibox-kbd">Ctrl+Shift+Z</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Customization Studio</span><kbd class="omnibox-kbd">Ctrl + ,</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Command Palette</span><kbd class="omnibox-kbd">Ctrl + K</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Back / Forward Page</span><kbd class="omnibox-kbd">Alt + ← / →</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Go Home</span><kbd class="omnibox-kbd">Alt + Home</kbd></div>
+          <div class="toggle-row"><span class="toggle-label">Toggle Sidebar</span><kbd class="omnibox-kbd">Ctrl + B</kbd></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Stack -->
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  </div>
+
+  <script src="./js/vendor/hls.min.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

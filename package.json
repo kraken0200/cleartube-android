@@ -1,7 +1,7 @@
 {
   "name": "cleartube-android",
-  "version": "2.1.0",
-  "description": "ClearTube Mobile — Ad-free YouTube, YouTube Music & Twitch player for Android.",
+  "version": "2.2.0",
+  "description": "ClearTube Mobile — Ad-free YouTube, YouTube Music & Twitch player for Android & iOS.",
   "private": true,
   "scripts": {
     "sync": "npx cap sync android",
@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@capacitor/android": "7.4.3",
-    "@capacitor/core": "7.4.3"
+    "@capacitor/core": "7.4.3",
+    "@capacitor/ios": "7.4.3"
   },
   "devDependencies": {
     "@capacitor/cli": "7.4.3"

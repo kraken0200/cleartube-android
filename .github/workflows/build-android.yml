@@ -232,9 +232,131 @@ jobs:
           path: ClearTube-Firestick.apk
           retention-days: 90
 
+  build-ios-ipa:
+    name: Build Apple iOS IPA (Unsigned)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies & generate Capacitor iOS project
+        run: |
+          npm install
+          rm -rf ios
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Configure iOS Info.plist for streaming & playback
+        run: |
+          python3 - <<'PY'
+          import plistlib, pathlib
+          p = pathlib.Path("ios/App/App/Info.plist")
+          data = plistlib.loads(p.read_bytes())
+          data["CFBundleDisplayName"] = "ClearTube"
+          data["CFBundleShortVersionString"] = "2.2.0"
+          data["CFBundleVersion"] = "19"
+          data["NSAppTransportSecurity"] = {"NSAllowsArbitraryLoads": True}
+          data["UIRequiresFullScreen"] = False
+          p.write_bytes(plistlib.dumps(data))
+          print("Updated Info.plist successfully")
+          PY
+
+      - name: Build unsigned iOS .app & package .ipa
+        run: |
+          set -o pipefail
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            TARGET_ARGS=(-workspace ios/App/App.xcworkspace)
+          else
+            TARGET_ARGS=(-project ios/App/App.xcodeproj)
+          fi
+          xcodebuild "${TARGET_ARGS[@]}" \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            build
+          APP_PATH="$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::Could not find built .app bundle in Release-iphoneos."
+            exit 1
+          fi
+          rm -rf ipa_stage ClearTube-iOS-Unsigned.ipa
+          mkdir -p ipa_stage/Payload
+          cp -R "$APP_PATH" ipa_stage/Payload/
+          cd ipa_stage
+          zip -qry ../ClearTube-iOS-Unsigned.ipa Payload
+          cd ..
+          ls -lh ClearTube-iOS-Unsigned.ipa
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearTube-iOS-IPA
+          path: ClearTube-iOS-Unsigned.ipa
+          retention-days: 90
+
+  build-windows:
+    name: Build Windows PC EXE (Setup + Portable)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download latest official yt-dlp.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "pc/bin" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "pc/bin/yt-dlp.exe"
+          Get-Item "pc/bin/yt-dlp.exe" | Select-Object Name, Length
+
+      - name: Install dependencies & build Windows executables
+        working-directory: pc
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npx electron-builder --win --publish never
+          $setup = Get-ChildItem -Path "dist" -Filter "ClearTube-Setup-*.exe" | Select-Object -First 1
+          $portable = Get-ChildItem -Path "dist" -Filter "ClearTube-*.exe" | Where-Object { $_.Name -notlike "*Setup*" } | Select-Object -First 1
+          if (-not $setup -or -not $portable) { throw "Expected Windows Setup and Portable EXEs were not created." }
+          Copy-Item -Force $setup.FullName "..\ClearTube-Windows-Setup.exe"
+          Copy-Item -Force $portable.FullName "..\ClearTube-Windows-Portable.exe"
+          Get-Item "..\ClearTube-Windows-*.exe" | Select-Object Name, Length
+
+      - name: Upload Windows Setup EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearTube-Windows-Setup
+          path: ClearTube-Windows-Setup.exe
+          retention-days: 90
+
+      - name: Upload Windows Portable EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClearTube-Windows-Portable
+          path: ClearTube-Windows-Portable.exe
+          retention-days: 90
+
   publish-release:
-    name: Publish All 3 APKs to GitHub Releases
-    needs: [build-apk, build-tv-apk]
+    name: Publish All Platforms to GitHub Releases
+    needs: [build-apk, build-tv-apk, build-ios-ipa, build-windows]
+    if: always() && (needs.build-apk.result == 'success' || needs.build-tv-apk.result == 'success')
     runs-on: ubuntu-latest
 
     steps:
@@ -242,55 +364,91 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download Android Phone APK
+        if: needs.build-apk.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: ClearTube-Android-APK
 
       - name: Download Google TV APK
+        if: needs.build-tv-apk.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: ClearTube-GoogleTV-APK
 
       - name: Download Firestick APK
+        if: needs.build-tv-apk.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: ClearTube-Firestick-APK
+
+      - name: Download Apple iOS IPA
+        if: needs.build-ios-ipa.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ClearTube-iOS-IPA
+
+      - name: Download Windows Setup EXE
+        if: needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ClearTube-Windows-Setup
+
+      - name: Download Windows Portable EXE
+        if: needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ClearTube-Windows-Portable
 
       - name: Generate version.json & copy adblock-rules.json
         run: |
           cat <<EOF > version.json
           {
-            "androidVersion": "2.1.0",
-            "androidVersionCode": 18,
-            "tvVersion": "1.9.0",
-            "tvVersionCode": 17,
+            "androidVersion": "2.2.0",
+            "androidVersionCode": 19,
+            "tvVersion": "2.0.0",
+            "tvVersionCode": 18,
+            "iosVersion": "2.2.0",
+            "pcVersion": "2.8.2",
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
             "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
-            "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk"
+            "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk",
+            "iosUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa",
+            "windowsSetupUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Setup.exe",
+            "windowsPortableUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Portable.exe"
           }
           EOF
           cat version.json
 
-      - name: Publish Release with Separate Named APK Links
+      - name: Publish Release with Separate Named Links
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'android-latest' }}
-          name: ClearTube APKs (Android, Google TV & Firestick)
+          name: ClearTube (Android, TV, Apple iOS & Windows PC)
           body: |
-            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with Live DVR rewind + real-time Twitch chat + **in-app auto-updater & auto-updating ad-blocker rules**!).
+            Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with **VOD playback**, **profile search**, Live DVR rewind, real-time Twitch chat, and **in-app auto-updater & ad-blocker rules**!).
 
             ### Direct Download Links
-            - **ClearTube Android APK (Phone / Tablet):**
+            - **Android Phone / Tablet APK (`v2.2.0`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk
-            - **ClearTube Google TV APK (Downloader app):**
+            - **Google TV / Onn 4K APK (`v2.0.0`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk
-            - **ClearTube Firestick APK (Downloader app):**
+            - **Amazon Firestick APK (`v2.0.0`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk
+            - **Apple iPhone / iPad IPA (`v2.2.0`, Unsigned — install via AltStore / SideStore / Sideloadly):**
+              https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa
+            - **Windows PC Installer (`v2.8.2`):**
+              https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Setup.exe
+            - **Windows PC Portable (`v2.8.2`):**
+              https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Portable.exe
           files: |
             ClearTube-Android.apk
             ClearTube-GoogleTV.apk
             ClearTube-Firestick.apk
+            ClearTube-iOS-Unsigned.ipa
+            ClearTube-Windows-Setup.exe
+            ClearTube-Windows-Portable.exe
             version.json
             adblock-rules.json
+          fail_on_unmatched_files: false
           draft: false
           prerelease: false

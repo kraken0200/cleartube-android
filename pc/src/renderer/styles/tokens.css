@@ -1,0 +1,242 @@
+/* ==========================================================================
+   ClearTube Design Tokens — 6 Themes + Dynamic Accent & Layout Variables
+   ========================================================================== */
+
+:root {
+  /* Dynamic user-controlled tokens */
+  --ct-accent: #ff4558;
+  --ct-accent-soft: color-mix(in srgb, var(--ct-accent) 16%, transparent);
+  --ct-accent-glow: color-mix(in srgb, var(--ct-accent) 34%, transparent);
+  --ct-accent-hover: color-mix(in srgb, var(--ct-accent) 88%, white);
+  --ct-radius: 12px;
+  --ct-radius-sm: max(4px, calc(var(--ct-radius) * 0.65));
+  --ct-radius-lg: calc(var(--ct-radius) + 6px);
+  --ct-font-scale: 1;
+  --ct-font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ct-font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+
+  /* Spacing scaled by density */
+  --ct-pad: 18px;
+  --ct-gap: 16px;
+  --ct-sidebar-w: 228px;
+  --ct-titlebar-h: 46px;
+  --ct-statusbar-h: 28px;
+  --ct-drawer-w: 368px;
+
+  /* Motion */
+  --ct-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ct-dur: 180ms;
+
+  /* Glass default */
+  --ct-blur: 18px;
+}
+
+/* 1. Obsidian (Default) */
+:root,
+[data-theme="obsidian"] {
+  --ct-bg: #0b0c0f;
+  --ct-bg-elev: #111318;
+  --ct-surface: #161920;
+  --ct-surface-2: #1d212b;
+  --ct-surface-glass: rgba(17, 19, 24, 0.78);
+  --ct-border: rgba(255, 255, 255, 0.08);
+  --ct-border-strong: rgba(255, 255, 255, 0.14);
+  --ct-text: #f3f4f6;
+  --ct-text-muted: #9ca3af;
+  --ct-text-dim: #6b7280;
+  --ct-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --ct-ok: #22c55e;
+  --ct-warn: #f59e0b;
+  --ct-danger: #ef4444;
+  --ct-scheme: dark;
+}
+
+/* 2. AMOLED Ink */
+[data-theme="amoled"] {
+  --ct-bg: #000000;
+  --ct-bg-elev: #050506;
+  --ct-surface: #0c0d10;
+  --ct-surface-2: #15171c;
+  --ct-surface-glass: rgba(6, 6, 8, 0.86);
+  --ct-border: rgba(255, 255, 255, 0.09);
+  --ct-border-strong: rgba(255, 255, 255, 0.17);
+  --ct-text: #ffffff;
+  --ct-text-muted: #a1a1aa;
+  --ct-text-dim: #666670;
+  --ct-shadow: 0 22px 60px rgba(0, 0, 0, 0.85);
+  --ct-ok: #34d399;
+  --ct-warn: #fbbf24;
+  --ct-danger: #f87171;
+  --ct-scheme: dark;
+}
+
+/* 3. Midnight Indigo */
+[data-theme="midnight"] {
+  --ct-bg: #080d1a;
+  --ct-bg-elev: #0d1426;
+  --ct-surface: #121c33;
+  --ct-surface-2: #192642;
+  --ct-surface-glass: rgba(13, 20, 38, 0.78);
+  --ct-border: rgba(148, 184, 255, 0.11);
+  --ct-border-strong: rgba(148, 184, 255, 0.2);
+  --ct-text: #e8eefc;
+  --ct-text-muted: #93a7c8;
+  --ct-text-dim: #5d7294;
+  --ct-shadow: 0 20px 52px rgba(3, 8, 22, 0.65);
+  --ct-ok: #2dd4bf;
+  --ct-warn: #fbbf24;
+  --ct-danger: #fb7185;
+  --ct-scheme: dark;
+}
+
+/* 4. Catppuccin Mocha */
+[data-theme="catppuccin"] {
+  --ct-bg: #11111b;
+  --ct-bg-elev: #181825;
+  --ct-surface: #1e1e2e;
+  --ct-surface-2: #28283d;
+  --ct-surface-glass: rgba(24, 24, 37, 0.82);
+  --ct-border: rgba(205, 214, 244, 0.09);
+  --ct-border-strong: rgba(205, 214, 244, 0.16);
+  --ct-text: #cdd6f4;
+  --ct-text-muted: #a6adc8;
+  --ct-text-dim: #7f849c;
+  --ct-shadow: 0 20px 50px rgba(10, 10, 18, 0.6);
+  --ct-ok: #a6e3a1;
+  --ct-warn: #f9e2af;
+  --ct-danger: #f38ba8;
+  --ct-scheme: dark;
+}
+
+/* 5. Nord Arctic */
+[data-theme="nord"] {
+  --ct-bg: #1e222a;
+  --ct-bg-elev: #242933;
+  --ct-surface: #2e3440;
+  --ct-surface-2: #3b4252;
+  --ct-surface-glass: rgba(36, 41, 51, 0.82);
+  --ct-border: rgba(216, 222, 233, 0.1);
+  --ct-border-strong: rgba(216, 222, 233, 0.18);
+  --ct-text: #eceff4;
+  --ct-text-muted: #b8c2d1;
+  --ct-text-dim: #7d899d;
+  --ct-shadow: 0 18px 46px rgba(15, 19, 25, 0.5);
+  --ct-ok: #a3be8c;
+  --ct-warn: #ebcb8b;
+  --ct-danger: #bf616a;
+  --ct-scheme: dark;
+}
+
+/* 6. Daylight Light */
+[data-theme="daylight"] {
+  --ct-bg: #f3f4f7;
+  --ct-bg-elev: #ffffff;
+  --ct-surface: #ffffff;
+  --ct-surface-2: #eceff4;
+  --ct-surface-glass: rgba(255, 255, 255, 0.82);
+  --ct-border: rgba(15, 23, 42, 0.09);
+  --ct-border-strong: rgba(15, 23, 42, 0.16);
+  --ct-text: #111827;
+  --ct-text-muted: #4b5563;
+  --ct-text-dim: #6b7280;
+  --ct-shadow: 0 18px 42px rgba(15, 23, 42, 0.14);
+  --ct-ok: #16a34a;
+  --ct-warn: #d97706;
+  --ct-danger: #dc2626;
+  --ct-scheme: light;
+}
+
+/* Density modes */
+[data-density="compact"] {
+  --ct-pad: 12px;
+  --ct-gap: 11px;
+  --ct-titlebar-h: 40px;
+  --ct-sidebar-w: 204px;
+}
+
+[data-density="spacious"] {
+  --ct-pad: 24px;
+  --ct-gap: 22px;
+  --ct-titlebar-h: 52px;
+  --ct-sidebar-w: 252px;
+}
+
+/* Sidebar modes */
+[data-sidebar="collapsed"] {
+  --ct-sidebar-w: 68px;
+}
+
+[data-sidebar="hidden"] {
+  --ct-sidebar-w: 0px;
+}
+
+/* Effects off */
+[data-glass="false"] {
+  --ct-blur: 0px;
+  --ct-surface-glass: var(--ct-bg-elev);
+}
+
+[data-reduced-motion="true"],
+[data-reduced-motion="true"] * {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+
+/* Global reset */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--ct-bg);
+  color: var(--ct-text);
+  font-family: var(--ct-font-sans);
+  font-size: calc(14px * var(--ct-font-scale));
+  line-height: 1.45;
+  color-scheme: var(--ct-scheme);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  font-family: inherit;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ct-text) 16%, transparent);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ct-text) 28%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}

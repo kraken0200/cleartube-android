@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e222b"/>
+      <stop offset="55%" stop-color="#111318"/>
+      <stop offset="100%" stop-color="#090a0d"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="52%">
+      <stop offset="0%" stop-color="#ff4558" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#ff4558" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ff4558" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#ff4558" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="playFill" x1="15%" y1="10%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#ff6b7a"/>
+      <stop offset="50%" stop-color="#ff3b52"/>
+      <stop offset="100%" stop-color="#c81e3f"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.46"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="softShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#ff2e4c" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+
+  <!-- Outer rounded squircle -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#glow)"/>
+  <rect x="25.5" y="25.5" width="461" height="461" rx="110.5" fill="none" stroke="url(#ring)" stroke-width="3"/>
+
+  <!-- Subtle translucent ring frame (represents "Clear" frame) -->
+  <rect x="98" y="130" width="316" height="252" rx="54" fill="rgba(255,255,255,0.035)" stroke="rgba(255,255,255,0.14)" stroke-width="4"/>
+
+  <!-- Glowing glass play prism -->
+  <g filter="url(#softShadow)">
+    <path d="M214 196 C214 182 229 173 241 180 L338 238 C350 245 350 267 338 274 L241 332 C229 339 214 330 214 316 Z" fill="url(#playFill)"/>
+    <path d="M218 199 C218 189 229 183 238 188 L331 244 C337 248 337 255 330 257 C292 252 254 256 218 272 Z" fill="url(#glass)"/>
+    <path d="M214 196 C214 182 229 173 241 180 L338 238 C350 245 350 267 338 274 L241 332 C229 339 214 330 214 316 Z" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="2.5"/>
+  </g>
+</svg>

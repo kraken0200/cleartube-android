@@ -13,6 +13,11 @@
     "captureInput": true,
     "webContentsDebuggingEnabled": false
   },
+  "ios": {
+    "contentInset": "automatic",
+    "allowsLinkPreview": false,
+    "backgroundColor": "#0c0d12"
+  },
   "server": {
     "androidScheme": "https",
     "cleartext": true

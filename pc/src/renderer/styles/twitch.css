@@ -1,0 +1,435 @@
+/* ==========================================================================
+   ClearTube Twitch Add-On — Built-In Ad-Free Player, Browse, Chat & VODs
+   Uses ClearTube's frosted-glass tokens with a subtle Twitch purple accent.
+   ========================================================================== */
+
+#pane-twitch {
+  --tw-accent: #9147ff;
+  --tw-accent-soft: rgba(145, 71, 255, 0.18);
+}
+
+.nav-item.nav-twitch.active {
+  background: rgba(145, 71, 255, 0.16);
+  color: #b580ff;
+}
+
+.nav-item.nav-twitch.active .nav-icon svg {
+  color: #a970ff;
+}
+
+.tw-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px 24px;
+  border-radius: var(--ct-radius-lg);
+  background: linear-gradient(125deg, rgba(145, 71, 255, 0.22), color-mix(in srgb, var(--ct-surface) 92%, transparent));
+  border: 1px solid rgba(145, 71, 255, 0.3);
+  margin-bottom: 16px;
+}
+
+.tw-hero-eyebrow {
+  font-size: 0.7em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #b98cff;
+}
+
+.tw-hero-title {
+  margin: 4px 0 4px;
+  font-size: 1.55em;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tw-hero-title svg {
+  width: 24px;
+  height: 24px;
+  color: #a970ff;
+}
+
+.tw-hero-desc {
+  margin: 0;
+  font-size: 0.86em;
+  color: var(--ct-text-muted);
+  max-width: 560px;
+}
+
+.tw-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.tw-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 240px;
+  max-width: 480px;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border-radius: 99px;
+  background: var(--ct-surface);
+  border: 1px solid var(--ct-border);
+}
+
+.tw-search-form:focus-within {
+  border-color: var(--tw-accent);
+  box-shadow: 0 0 0 3px var(--tw-accent-soft);
+}
+
+.tw-search-form svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ct-text-dim);
+  flex-shrink: 0;
+}
+
+.tw-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ct-text);
+  font-size: 0.85em;
+}
+
+.tw-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tw-btn-primary {
+  background: var(--tw-accent) !important;
+  border-color: var(--tw-accent) !important;
+  color: #fff !important;
+}
+
+.tw-btn-primary:hover {
+  background: #a970ff !important;
+}
+
+.tw-cats-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  margin-bottom: 10px;
+}
+
+.tw-cat-card {
+  flex: 0 0 auto;
+  width: 112px;
+  border-radius: var(--ct-radius);
+  overflow: hidden;
+  background: var(--ct-surface);
+  border: 1px solid var(--ct-border);
+  cursor: pointer;
+  text-align: left;
+  padding: 0;
+  color: var(--ct-text);
+  transition: transform 140ms ease, border-color 140ms ease;
+}
+
+.tw-cat-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(145, 71, 255, 0.55);
+}
+
+.tw-cat-card.active {
+  border-color: var(--tw-accent);
+  box-shadow: 0 0 0 2px var(--tw-accent-soft);
+}
+
+.tw-cat-art {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  display: block;
+  background: var(--ct-surface-2);
+}
+
+.tw-cat-meta {
+  padding: 6px 8px;
+}
+
+.tw-cat-name {
+  font-size: 0.74em;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tw-cat-viewers {
+  font-size: 0.66em;
+  color: var(--ct-text-dim);
+  margin-top: 1px;
+}
+
+.tw-badge-adfree {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #34d399;
+  font-size: 0.74em;
+  font-weight: 700;
+}
+
+.tw-badge-adfree svg {
+  width: 13px;
+  height: 13px;
+}
+
+.tw-live-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #eb0400;
+  margin-right: 4px;
+}
+
+.tw-game-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 0.68em;
+  font-weight: 600;
+  background: var(--tw-accent-soft);
+  color: #c8a6ff;
+  max-width: 140px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tw-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.tw-mini-follow {
+  margin-left: auto;
+  padding: 2px 9px;
+  border-radius: 99px;
+  border: 1px solid rgba(145, 71, 255, 0.45);
+  background: rgba(145, 71, 255, 0.14);
+  color: #c8a6ff;
+  font-size: 0.68em;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.tw-mini-follow:hover {
+  background: #9147ff;
+  color: #fff;
+}
+
+.tw-mini-follow.followed {
+  background: color-mix(in srgb, var(--ct-text) 10%, transparent);
+  border-color: var(--ct-border);
+  color: var(--ct-text-muted);
+}
+
+.tw-manual-follow {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.tw-manual-follow .local-input {
+  flex: 1;
+  min-width: 240px;
+}
+
+.tw-follow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.tw-follow-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--ct-radius);
+  background: var(--ct-surface);
+  border: 1px solid var(--ct-border);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.tw-follow-card:hover {
+  border-color: rgba(145, 71, 255, 0.5);
+  background: var(--ct-surface-2);
+}
+
+.tw-follow-av {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 99px;
+  object-fit: cover;
+  background: var(--ct-surface-2);
+}
+
+.tw-live-status-pill {
+  font-size: 0.68em;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  text-transform: uppercase;
+}
+
+.tw-live-status-pill.live {
+  background: rgba(235, 4, 0, 0.18);
+  color: #ff6b6b;
+}
+
+.tw-live-status-pill.off {
+  background: color-mix(in srgb, var(--ct-text) 8%, transparent);
+  color: var(--ct-text-dim);
+}
+
+.tw-chat-badge {
+  display: inline-block;
+  font-size: 0.64em;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  margin-right: 4px;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.tw-chat-badge.broadcaster { background: #e91916; color: #fff; }
+.tw-chat-badge.mod { background: #00ad03; color: #fff; }
+.tw-chat-badge.vip { background: #e005b9; color: #fff; }
+.tw-chat-badge.sub { background: #9147ff; color: #fff; }
+
+.tw-chat-msg {
+  font-size: 0.8em;
+  line-height: 1.38;
+  padding: 3px 4px;
+  border-radius: 6px;
+  word-break: break-word;
+}
+
+.tw-chat-msg:hover {
+  background: color-mix(in srgb, var(--ct-text) 5%, transparent);
+}
+
+/* Live DVR rewind buttons & clickable GO LIVE pill (shared by YouTube & Twitch!) */
+.p-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: none;
+  background: rgba(235, 4, 0, 0.9);
+  color: #fff;
+  font-size: 0.7em;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.p-live-badge.behind {
+  background: rgba(245, 158, 11, 0.92);
+  color: #111;
+}
+
+.p-live-badge.behind:hover {
+  background: #fbbf24;
+}
+
+.p-dvr-btn {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 0.7em;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  transition: background 120ms ease;
+}
+
+.p-dvr-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.p-dvr-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Fullscreen / Mini support for Twitch Watch Player */
+[data-fullscreen="true"] #pane-twitch.active .watch-sidebar,
+[data-fullscreen="true"] #pane-twitch.active .watch-meta-card,
+[data-fullscreen="true"] #pane-twitch.active .page-nav-bar,
+[data-mini="true"] #pane-twitch.active .watch-sidebar,
+[data-mini="true"] #pane-twitch.active .watch-meta-card,
+[data-mini="true"] #pane-twitch.active .page-nav-bar {
+  display: none !important;
+}
+
+[data-fullscreen="true"] #pane-twitch.active .view-wrap,
+[data-fullscreen="true"] #pane-twitch.active .watch-layout,
+[data-fullscreen="true"] #pane-twitch.active .watch-main,
+[data-fullscreen="true"] #pane-twitch.active .player-shell,
+[data-fullscreen="true"] #pane-twitch.active .player-canvas,
+[data-mini="true"] #pane-twitch.active .view-wrap,
+[data-mini="true"] #pane-twitch.active .watch-layout,
+[data-mini="true"] #pane-twitch.active .watch-main,
+[data-mini="true"] #pane-twitch.active .player-shell,
+[data-mini="true"] #pane-twitch.active .player-canvas {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: 100vw !important;
+  max-height: 100vh !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  aspect-ratio: auto !important;
+  display: block !important;
+  background: #000 !important;
+}
+
+[data-fullscreen="true"] #pane-twitch.active .player-video,
+[data-mini="true"] #pane-twitch.active .player-video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: contain !important;
+}
