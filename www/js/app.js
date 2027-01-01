@@ -217,8 +217,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.2.1',
-  localVersionCode: 20,
+  localVersion: '2.2.2',
+  localVersionCode: 21,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,

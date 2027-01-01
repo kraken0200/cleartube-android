@@ -14,7 +14,9 @@
     "webContentsDebuggingEnabled": false
   },
   "ios": {
-    "contentInset": "automatic",
+    "contentInset": "never",
+    "preferredContentMode": "mobile",
+    "scrollEnabled": false,
     "allowsLinkPreview": false,
     "backgroundColor": "#0c0d12"
   },
