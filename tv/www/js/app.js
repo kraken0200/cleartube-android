@@ -1,7 +1,7 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
   getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchGetStream,
-  twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
+  twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
   ytGetChannel, fetchSubscribedFeed, fetchMoreSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
@@ -68,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.7.4', localVersionCode: 14, latestVersion: '',
+  localVersion: '1.7.5', localVersionCode: 15, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1579,12 +1579,31 @@ function renderSettings() {
     </div>
 
     <div class="tv-set-card">
-      <div class="tv-set-title">Engine &amp; Performance</div>
+      ${(() => {
+        const ab = getAdblockStatus();
+        const badgeCls = !ab.working ? 'new' : ab.status === 'fallback' ? 'warn' : 'ok';
+        const badgeTxt = !ab.working ? 'Error' : ab.status === 'updating' ? 'Updating...' : ab.status === 'fallback' ? 'Fallback Active' : 'Working ✓';
+        return `
+          <div class="tv-upd-row">
+            <div>
+              <div class="tv-set-title">Ad-Blocker &amp; Protection</div>
+              <div class="tv-upd-meta">Rules v${esc(ab.version)} · Auto-updates daily &amp; every 6h${ab.lastCheckedAt ? ` · Checked ${esc(ab.lastCheckedAt)}` : ''}</div>
+            </div>
+            <span class="tv-upd-badge ${badgeCls}">${badgeTxt}</span>
+          </div>
+          <div>
+            <div class="tv-ab-row"><span><i class="tv-ab-dot ${ab.working ? '' : 'off'}"></i>Twitch HLS Ad-Filter</span><strong>${ab.working ? `Working${state.adsStripped ? ` (${state.adsStripped} blocked)` : ''}` : 'Error'}</strong></div>
+            <div class="tv-ab-row"><span><i class="tv-ab-dot"></i>YouTube Privacy / Ad-Free</span><strong>Working (${ab.pipedCount} servers)</strong></div>
+            <div class="tv-ab-row"><span><i class="tv-ab-dot ${store.sponsorBlock ? '' : 'warn'}"></i>SponsorBlock Auto-Skip</span><strong>${store.sponsorBlock ? 'Working' : 'Paused (OFF)'}</strong></div>
+          </div>
+          ${ab.lastError ? `<div style="color:#fbbf24;font-size:0.8rem">${esc(ab.lastError)} — built-in rules still protecting you.</div>` : ''}
+        `;
+      })()}
       <div class="chips-row" style="margin-bottom:0">
-        <button type="button" class="chip tv-focusable" id="tvl-adblock">Adblock Rules: ${esc(getAdblockRulesVersion())}</button>
-        <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco / Low-RAM: ${store.ecoMode ? 'ON' : 'OFF'}</button>
-        <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock Auto-Skip: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
-        <button type="button" class="chip tv-focusable" id="tvs-reset-layout">Reset Theme &amp; Layout</button>
+        <button type="button" class="chip primary tv-focusable" id="tvl-adblock">Update Rules Now</button>
+        <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco: ${store.ecoMode ? 'ON' : 'OFF'}</button>
+        <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
+        <button type="button" class="chip tv-focusable" id="tvs-reset-layout">Reset Layout</button>
       </div>
     </div>
   `;
@@ -1617,7 +1636,8 @@ function renderSettings() {
   pane.querySelector('#tvl-install-upd')?.addEventListener('click', installAvailableUpdate);
   pane.querySelector('#tvl-adblock').onclick = async () => {
     const r = await syncAdblockRules();
-    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
+    paintTvAdblockPill();
+    toast(r.ok ? `Ad-Blocker rules updated (v${r.version})!` : `Using saved rules (v${r.version})`);
     renderSettings();
   };
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Firestick Eco Mode ON' : 'Balanced Mode ON'); };
@@ -1690,6 +1710,26 @@ function init() {
 
   loadLocalVersion();
   loadHome('All');
-  setTimeout(() => { checkForUpdate(true); syncAdblockRules(); }, 3500);
+  const runAutoSync = async () => {
+    await syncAdblockRules();
+    paintTvAdblockPill();
+    if (state.tab === 'settings') renderSettings();
+  };
+  setTimeout(() => { checkForUpdate(true); runAutoSync(); }, 3500);
+  setInterval(runAutoSync, 6 * 60 * 60 * 1000);
+}
+
+function paintTvAdblockPill() {
+  const pill = document.querySelector('.shield-pill');
+  if (!pill) return;
+  const ab = getAdblockStatus();
+  const label = pill.querySelector('span:not(.shield-dot)');
+  const dot = pill.querySelector('.shield-dot');
+  if (label) label.textContent = !ab.working ? 'Adblock Error' : ab.status === 'fallback' ? 'Fallback OK' : 'Ad-Free ✓';
+  if (dot) {
+    const col = !ab.working ? '#ef4444' : ab.status === 'fallback' ? '#f59e0b' : '#22c55e';
+    dot.style.background = col;
+    dot.style.boxShadow = `0 0 8px ${col}`;
+  }
 }
 init();

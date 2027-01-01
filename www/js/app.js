@@ -1,7 +1,7 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
   getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetStream,
-  twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
+  twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
   ytGetChannel, fetchSubscribedFeed, fetchMoreSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
@@ -116,8 +116,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.9.4',
-  localVersionCode: 15,
+  localVersion: '1.9.5',
+  localVersionCode: 16,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -1848,11 +1848,32 @@ function renderSettings() {
     </div>
 
     <div class="m-set-card">
-      <div class="m-set-title">Engine &amp; Privacy</div>
-      <div class="m-sec-head" style="margin:0"><span>Ad-Blocker Rules (${esc(getAdblockRulesVersion())})</span><button type="button" class="m-pill-btn" id="lib-adblock-sync">Sync Rules</button></div>
-      <div class="m-sec-head" style="margin:0"><span>Data Saver / Eco Mode</span><button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">${store.ecoMode ? 'ON' : 'OFF'}</button></div>
-      <div class="m-sec-head" style="margin:0"><span>SponsorBlock Auto-Skip</span><button type="button" class="m-pill-btn ${store.sponsorBlock ? 'primary' : ''}" id="lib-sb">${store.sponsorBlock ? 'ON' : 'OFF'}</button></div>
-      <button type="button" class="m-pill-btn" id="set-reset-layout">Reset Theme &amp; Layout</button>
+      ${(() => {
+        const ab = getAdblockStatus();
+        const badgeCls = !ab.working ? 'new' : ab.status === 'fallback' ? 'warn' : 'ok';
+        const badgeTxt = !ab.working ? 'Error' : ab.status === 'updating' ? 'Updating...' : ab.status === 'fallback' ? 'Fallback Active' : 'Working ✓';
+        return `
+          <div class="m-upd-row">
+            <div>
+              <div class="m-set-title">Ad-Blocker &amp; Protection</div>
+              <div class="m-upd-meta">Rules v${esc(ab.version)} · Auto-updates daily &amp; every 6h${ab.lastCheckedAt ? ` · Checked ${esc(ab.lastCheckedAt)}` : ''}</div>
+            </div>
+            <span class="m-upd-badge ${badgeCls}">${badgeTxt}</span>
+          </div>
+          <div>
+            <div class="m-ab-row"><span><i class="m-ab-dot ${ab.working ? '' : 'off'}"></i>Twitch HLS Ad-Filter</span><strong>${ab.working ? `Working${state.adsStripped ? ` (${state.adsStripped} blocked)` : ''}` : 'Error'}</strong></div>
+            <div class="m-ab-row"><span><i class="m-ab-dot"></i>YouTube Privacy / Ad-Free</span><strong>Working (${ab.pipedCount} servers)</strong></div>
+            <div class="m-ab-row"><span><i class="m-ab-dot ${store.sponsorBlock ? '' : 'warn'}"></i>SponsorBlock Auto-Skip</span><strong>${store.sponsorBlock ? 'Working' : 'Paused (OFF)'}</strong></div>
+          </div>
+          ${ab.lastError ? `<div class="m-card-meta" style="color:#fbbf24">${esc(ab.lastError)} — built-in rules still protecting you.</div>` : ''}
+        `;
+      })()}
+      <div class="m-upd-actions">
+        <button type="button" class="m-pill-btn primary" id="lib-adblock-sync">Update Rules Now</button>
+        <button type="button" class="m-pill-btn ${store.ecoMode ? 'primary' : ''}" id="lib-eco">Eco Mode: ${store.ecoMode ? 'ON' : 'OFF'}</button>
+        <button type="button" class="m-pill-btn ${store.sponsorBlock ? 'primary' : ''}" id="lib-sb">SponsorBlock: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
+        <button type="button" class="m-pill-btn" id="set-reset-layout">Reset Layout</button>
+      </div>
     </div>
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; store.accent = ''; saveStore(); applyTheme(); renderSettings(); toast(`Theme: ${b.dataset.th}`); });
@@ -1884,7 +1905,8 @@ function renderSettings() {
   pane.querySelector('#lib-install-upd')?.addEventListener('click', installAvailableUpdate);
   pane.querySelector('#lib-adblock-sync')?.addEventListener('click', async () => {
     const r = await syncAdblockRules();
-    toast(r.ok ? `Ad-Blocker rules updated (${r.version})!` : `Rules up to date (${r.version})`);
+    paintAdblockTopDot();
+    toast(r.ok ? `Ad-Blocker rules updated (v${r.version})!` : `Using saved rules (v${r.version})`);
     renderSettings();
   });
   pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Eco Mode ON' : 'Balanced Mode ON'); });
@@ -2004,7 +2026,19 @@ function init() {
 
   loadLocalVersion();
   loadHome('All');
-  setTimeout(() => { checkForUpdate(true); syncAdblockRules(); }, 3500);
+  const runAutoSync = async () => {
+    await syncAdblockRules();
+    paintAdblockTopDot();
+    if (state.tab === 'settings') renderSettings();
+  };
+  setTimeout(() => { checkForUpdate(true); runAutoSync(); }, 3500);
+  setInterval(runAutoSync, 6 * 60 * 60 * 1000);
+}
+
+function paintAdblockTopDot() {
+  const dot = document.querySelector('#btn-top-theme .m-dot');
+  const ab = getAdblockStatus();
+  if (dot) dot.style.background = !ab.working ? '#ef4444' : ab.status === 'fallback' ? '#f59e0b' : '#22c55e';
 }
 
 init();

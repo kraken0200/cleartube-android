@@ -36,11 +36,35 @@ function safeRegex(pat, fallback) {
   try { return new RegExp(pat, 'i'); } catch { return new RegExp(fallback, 'i'); }
 }
 
+let adblockMeta = {
+  status: activeRules.version !== 'built-in' ? 'active' : 'builtin',
+  lastCheckedAt: '',
+  lastError: ''
+};
+
 export function getAdblockRulesVersion() {
   return activeRules.version || 'built-in';
 }
 
+export function getAdblockStatus() {
+  let regexOk = true;
+  try {
+    new RegExp(activeRules.twitchAdDateRangeRegex, 'i');
+    new RegExp(activeRules.twitchAdExtInfRegex || 'stitched', 'i');
+  } catch { regexOk = false; }
+  return {
+    version: activeRules.version || 'built-in',
+    status: regexOk ? adblockMeta.status : 'error',
+    working: regexOk,
+    regexOk,
+    pipedCount: (activeRules.pipedInstances || []).length,
+    lastCheckedAt: adblockMeta.lastCheckedAt,
+    lastError: adblockMeta.lastError
+  };
+}
+
 export async function syncAdblockRules() {
+  adblockMeta.status = 'updating';
   try {
     const r = await httpJson(`${ADBLOCK_RULES_URL}?t=${Date.now()}`);
     if (r?.version && typeof r.twitchAdDateRangeRegex === 'string') {
@@ -54,11 +78,23 @@ export async function syncAdblockRules() {
         pipedInstances: Array.isArray(r.pipedInstances) && r.pipedInstances.length ? r.pipedInstances : activeRules.pipedInstances,
         sponsorCategories: Array.isArray(r.sponsorCategories) && r.sponsorCategories.length ? r.sponsorCategories : activeRules.sponsorCategories
       };
+      adblockMeta = {
+        status: 'active',
+        lastCheckedAt: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+        lastError: ''
+      };
       try { localStorage.setItem(ADBLOCK_STORE_KEY, JSON.stringify(activeRules)); } catch {}
-      return { ok: true, version: activeRules.version };
+      return { ok: true, version: activeRules.version, status: 'active' };
     }
-  } catch {}
-  return { ok: false, version: activeRules.version };
+    throw new Error('Invalid rules payload');
+  } catch (e) {
+    adblockMeta = {
+      status: 'fallback',
+      lastCheckedAt: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+      lastError: e?.message || 'Offline — using saved rules'
+    };
+  }
+  return { ok: false, version: activeRules.version, status: adblockMeta.status };
 }
 
 const apiCache = new Map(); // key -> { at, val }
