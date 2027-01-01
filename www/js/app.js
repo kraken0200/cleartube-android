@@ -37,6 +37,7 @@ const defaultStore = {
   density: 'balanced',
   cards: 'standard',
   showHero: true,
+  showHomeShorts: false,
   interests: [],
   ecoMode: false,
   sponsorBlock: true,
@@ -114,8 +115,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.9.1',
-  localVersionCode: 12,
+  localVersion: '1.9.2',
+  localVersionCode: 13,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -362,7 +363,8 @@ async function loadHome(cat = 'All') {
     } else {
       state.homeRecs = getRecommendedQueries(store);
       const q = cat === 'Live' ? 'live stream now' : `${cat} videos`;
-      state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+      const list = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+      state.homeVideos = store.showHomeShorts === true ? list : list.filter((v) => !v?.isShort && v?.duration !== 'SHORT' && !/\/shorts\//i.test(v?.url || ''));
     }
   } catch (e) {
     toast(`Couldn't load feed: ${e.message}`);
@@ -1736,6 +1738,10 @@ function renderSettings() {
         <span>Show Home Banner</span>
         <button type="button" class="m-pill-btn ${store.showHero !== false ? 'primary' : ''}" id="set-hero">${store.showHero !== false ? 'ON' : 'OFF'}</button>
       </div>
+      <div class="m-sec-head" style="margin:2px 0 0">
+        <span>Show Shorts on Home</span>
+        <button type="button" class="m-pill-btn ${store.showHomeShorts === true ? 'primary' : ''}" id="set-home-shorts">${store.showHomeShorts === true ? 'ON' : 'OFF'}</button>
+      </div>
     </div>
 
     <div class="m-set-card">
@@ -1780,6 +1786,12 @@ function renderSettings() {
   pane.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => { store.density = b.dataset.dn; saveStore(); applyTheme(); renderSettings(); });
   pane.querySelectorAll('[data-cd]').forEach((b) => b.onclick = () => { store.cards = b.dataset.cd; saveStore(); applyTheme(); renderSettings(); });
   pane.querySelector('#set-hero')?.addEventListener('click', () => { store.showHero = store.showHero === false; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelector('#set-home-shorts')?.addEventListener('click', () => {
+    store.showHomeShorts = store.showHomeShorts !== true;
+    saveStore(); renderSettings();
+    toast(store.showHomeShorts ? 'Shorts ON for Home' : 'Shorts hidden from Home');
+    loadHome(state.homeCat || 'All');
+  });
   pane.querySelectorAll('[data-int]').forEach((b) => b.onclick = () => {
     const t = b.dataset.int;
     store.interests = interests.includes(t) ? interests.filter((x) => x !== t) : [...interests, t];

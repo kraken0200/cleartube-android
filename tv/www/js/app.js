@@ -40,7 +40,7 @@ const ICONS = {
 const SB_COLORS = { sponsor: '#22c55e', selfpromo: '#f59e0b', intro: '#06b6d4', outro: '#a855f7' };
 
 const defaultStore = {
-  theme: 'obsidian', accent: '', corners: 'rounded', density: 'balanced', cards: 'standard', showHero: true, interests: [],
+  theme: 'obsidian', accent: '', corners: 'rounded', density: 'balanced', cards: 'standard', showHero: true, showHomeShorts: false, interests: [],
   ecoMode: false, sponsorBlock: true, showChat: true,
   history: [], searchHistory: [], watchLater: [],
   subscriptions: [], subPrefs: { layout: 'grid', showChips: true, sort: 'latest' }, musicPlaylists: [],
@@ -68,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.7.1', localVersionCode: 11, latestVersion: '',
+  localVersion: '1.7.2', localVersionCode: 12, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -347,7 +347,8 @@ async function loadHome(cat = 'All') {
     } else {
       state.homeRecs = getRecommendedQueries(store);
       const q = cat === 'Live' ? 'live stream now' : `${cat} videos`;
-      state.homeVideos = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+      const list = await ytSearch(q, { type: cat === 'Live' ? 'live' : 'all', limit: 24 });
+      state.homeVideos = store.showHomeShorts === true ? list : list.filter((v) => !v?.isShort && v?.duration !== 'SHORT' && !/\/shorts\//i.test(v?.url || ''));
     }
   } catch (e) { toast(`Feed error: ${e.message}`); }
   renderHome();
@@ -1475,6 +1476,7 @@ function renderSettings() {
         <button type="button" class="chip tv-focusable ${(store.cards || 'standard') === 'standard' ? 'active' : ''}" data-cd="standard">Standard Cards</button>
         <button type="button" class="chip tv-focusable ${store.cards === 'minimal' ? 'active' : ''}" data-cd="minimal">Minimal Cards</button>
         <button type="button" class="chip tv-focusable ${store.showHero !== false ? 'primary' : ''}" id="tvs-hero">Home Banner: ${store.showHero !== false ? 'ON' : 'OFF'}</button>
+        <button type="button" class="chip tv-focusable ${store.showHomeShorts === true ? 'primary' : ''}" id="tvs-home-shorts">Shorts on Home: ${store.showHomeShorts === true ? 'ON' : 'OFF'}</button>
       </div>
     </div>
 
@@ -1524,6 +1526,12 @@ function renderSettings() {
   pane.querySelectorAll('[data-dn]').forEach((b) => b.onclick = () => { store.density = b.dataset.dn; saveStore(); applyTheme(); renderSettings(); });
   pane.querySelectorAll('[data-cd]').forEach((b) => b.onclick = () => { store.cards = b.dataset.cd; saveStore(); applyTheme(); renderSettings(); });
   pane.querySelector('#tvs-hero')?.addEventListener('click', () => { store.showHero = store.showHero === false; saveStore(); applyTheme(); renderSettings(); });
+  pane.querySelector('#tvs-home-shorts')?.addEventListener('click', () => {
+    store.showHomeShorts = store.showHomeShorts !== true;
+    saveStore(); renderSettings();
+    toast(store.showHomeShorts ? 'Shorts ON for Home' : 'Shorts hidden from Home');
+    loadHome(state.homeCat || 'All');
+  });
   pane.querySelectorAll('[data-int]').forEach((b) => b.onclick = () => {
     const t = b.dataset.int;
     store.interests = interests.includes(t) ? interests.filter((x) => x !== t) : [...interests, t];

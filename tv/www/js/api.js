@@ -306,8 +306,10 @@ export async function fetchForYouFeed(store) {
   const subNames = new Set((store.subscriptions || []).map((s) => (s.name || '').toLowerCase()).filter(Boolean));
 
   const dedup = new Map();
+  const hideShorts = store.showHomeShorts !== true;
   for (const list of batches) {
     for (const v of list) {
+      if (hideShorts && (v?.isShort || v?.duration === 'SHORT' || /\/shorts\//i.test(v?.url || ''))) continue;
       if (v?.videoId && !dedup.has(v.videoId)) dedup.set(v.videoId, v);
     }
   }
