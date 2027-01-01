@@ -1,6 +1,6 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
-  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetStream,
+  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
@@ -116,8 +116,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.9.5',
-  localVersionCode: 16,
+  localVersion: '2.0.0',
+  localVersionCode: 17,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -923,12 +923,13 @@ function twCardHtml(s) {
         <span class="m-badge live">LIVE</span>
       </div>
       <div class="m-card-info">
-        ${avHtml(s.avatar, s.displayName, true)}
+        <button type="button" class="m-ch-link" data-tw-prof="${esc(s.login)}" aria-label="${esc(s.displayName)} profile">${avHtml(s.avatar, s.displayName, true)}</button>
         <div style="min-width:0;flex:1">
           <h3 class="m-card-title">${esc(s.title)}</h3>
-          <div class="m-card-meta">${esc(s.displayName)} · ${esc(s.viewersText)}</div>
+          <div class="m-card-meta"><button type="button" class="m-ch-link" data-tw-prof="${esc(s.login)}">${esc(s.displayName)}</button> · ${esc(s.viewersText)}</div>
           <div style="display:flex;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap">
             ${s.game ? `<span class="m-game-tag" style="margin-top:0">${esc(s.game)}</span>` : ''}
+            <button type="button" class="m-mini-follow" data-tw-prof="${esc(s.login)}" style="border-color:var(--ct-border);color:var(--ct-text-muted);background:var(--ct-surface-2)">Profile</button>
             <button type="button" class="m-mini-follow ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
           </div>
         </div>
@@ -938,8 +939,13 @@ function twCardHtml(s) {
 
 function bindTwCards(root) {
   hideBrokenImgs(root);
+  root.querySelectorAll('[data-tw-prof]').forEach((el) => el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-tw-unfollow], button[data-tw-play]')) return;
+    e.stopPropagation();
+    openTwitchChannel(el.dataset.twProf);
+  }));
   root.querySelectorAll('[data-tw-play]').forEach((el) => el.addEventListener('click', (e) => {
-    if (e.target.closest('[data-tw-f]')) return;
+    if (e.target.closest('[data-tw-f], [data-tw-prof]')) return;
     openTwitchStream(el.dataset.twPlay);
   }));
   root.querySelectorAll('[data-tw-f]').forEach((b) => b.addEventListener('click', (e) => {
@@ -982,9 +988,10 @@ function renderTwitch() {
         const st = state.twFollowStatuses[f.login.toLowerCase()];
         const isLive = Boolean(st?.isLive);
         return `
-        <div class="m-track-row" data-tw-play="${esc(f.login)}">
+        <div class="m-track-row" data-tw-prof="${esc(f.login)}">
           ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
           <div style="flex:1;min-width:0"><div class="m-track-title">${esc(f.displayName)} ${isLive ? '<span class="m-ed-badge" style="background:rgba(235,4,0,0.2);color:#ff6b6b">● LIVE</span>' : ''}</div><div class="m-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText}`) : `@${esc(f.login)} · Offline`}</div></div>
+          ${isLive ? `<button type="button" class="m-pill-btn tw" data-tw-play="${esc(f.login)}" style="height:28px">Watch</button>` : ''}
           <button type="button" class="m-pill-btn" data-tw-unfollow="${esc(f.login)}">×</button>
         </div>`;
       }).join('') : `<div class="m-card-meta">Tap + Follow on any Twitch stream or enter a username above.</div>`}
@@ -1246,6 +1253,67 @@ function renderCommentsHtml(comments = [], nextToken = null) {
   </div>`;
 }
 
+async function openTwitchChannel(login) {
+  if (!login) return;
+  destroyMedia();
+  switchTab('channel');
+  const pane = document.getElementById('pane-channel');
+  pane.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="m-pill-btn" id="tch-back">${M_ICONS.back}<span>Back</span></button><button type="button" class="m-pill-btn" id="tch-home">${M_ICONS.home}<span>Home</span></button></div><div class="m-loading"><div class="m-spinner"></div>Loading Twitch profile...</div>`;
+  pane.querySelector('#tch-back').onclick = goBack;
+  pane.querySelector('#tch-home').onclick = goHome;
+  try {
+    const ch = await twitchGetChannel(login);
+    const isFol = store.twitchFollows.some((f) => f.login === ch.login);
+    pane.innerHTML = `
+      <div style="display:flex;gap:8px;margin-bottom:10px">
+        <button type="button" class="m-pill-btn" id="tch-back">${M_ICONS.back}<span>Back</span></button>
+        <button type="button" class="m-pill-btn" id="tch-home">${M_ICONS.home}<span>Home</span></button>
+      </div>
+      <section class="m-ch-hero" style="border-color:rgba(145,71,255,0.35)">
+        <div class="m-ch-banner">${ch.banner ? `<img src="${esc(ch.banner)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
+        <div class="m-ch-body">
+          <div class="m-ch-left">
+            <span class="m-ch-big-av" style="background:linear-gradient(135deg,#9147ff,#5c16c5)">${esc(ch.displayName.charAt(0).toUpperCase())}${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="">` : ''}</span>
+            <div style="min-width:0">
+              <div style="font-size:1.15rem;font-weight:800">${esc(ch.displayName)} ${ch.isLive ? '<span class="m-badge live" style="position:static;margin-left:6px">LIVE</span>' : ''}</div>
+              <div class="m-card-meta">${[`@${ch.login}`, ch.followersText].filter(Boolean).map(esc).join(' · ')}</div>
+            </div>
+          </div>
+          <button type="button" class="m-sub-pill ${isFol ? 'subbed' : ''}" id="tch-follow-btn" style="${isFol ? '' : 'background:#9147ff;border-color:#9147ff'}">${isFol ? 'Following ✓' : '+ Follow'}</button>
+        </div>
+        ${ch.bio ? `<div class="m-ch-bio">${esc(ch.bio)}</div>` : ''}
+      </section>
+      ${ch.isLive && ch.stream ? `
+        <div class="m-sec-head" style="margin-top:0"><span>Live Now</span></div>
+        <article class="m-card" id="tch-watch-live" style="margin-bottom:14px">
+          <div class="m-thumb"><img src="${esc(ch.stream.thumbnail)}" alt=""><span class="m-badge live">LIVE</span></div>
+          <div class="m-card-info"><div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(ch.stream.title)}</h3><div class="m-card-meta">${[ch.stream.game, ch.stream.viewersText].filter(Boolean).map(esc).join(' · ')}</div></div><button type="button" class="m-btn tw">Watch Live</button></div>
+        </article>` : ''}
+      ${ch.vods.length ? `<div class="m-sec-head"><span>Recent Streams (${ch.vods.length})</span></div><div class="m-grid">${ch.vods.map((v) => `<article class="m-card"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${esc(v.views)}</div></div></div></article>`).join('')}</div>` : ''}
+    `;
+    hideBrokenImgs(pane);
+    pane.querySelector('#tch-back').onclick = goBack;
+    pane.querySelector('#tch-home').onclick = goHome;
+    pane.querySelector('#tch-watch-live')?.addEventListener('click', () => openTwitchStream(ch.login));
+    pane.querySelector('#tch-follow-btn').onclick = (e) => {
+      const idx = store.twitchFollows.findIndex((f) => f.login === ch.login);
+      if (idx >= 0) store.twitchFollows.splice(idx, 1);
+      else store.twitchFollows.unshift({ login: ch.login, displayName: ch.displayName, avatar: ch.avatar });
+      saveStore();
+      const now = idx < 0;
+      e.currentTarget.classList.toggle('subbed', now);
+      e.currentTarget.style.background = now ? '' : '#9147ff';
+      e.currentTarget.style.borderColor = now ? '' : '#9147ff';
+      e.currentTarget.textContent = now ? 'Following ✓' : '+ Follow';
+      toast(now ? `Following ${ch.displayName}!` : `Unfollowed ${ch.displayName}`);
+    };
+  } catch (e) {
+    toast(e.message);
+    pane.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:10px"><button type="button" class="m-pill-btn" id="tch-back">${M_ICONS.back}<span>Back</span></button></div><div class="m-loading">${esc(e.message)}</div>`;
+    pane.querySelector('#tch-back').onclick = goBack;
+  }
+}
+
 async function openTwitchStream(loginOrUrl) {
   destroyMedia();
   document.getElementById('m-audio-el')?.pause();
@@ -1363,8 +1431,9 @@ function renderWatch() {
       </div>
       <div class="m-watch-actions">
         ${isTw
-          ? `<button type="button" class="m-btn ${isFollowed ? '' : 'tw'}" id="w-follow">${isFollowed ? 'Following ✓' : 'Follow'}</button>`
+          ? `<button type="button" class="m-btn ${isFollowed ? '' : 'tw'}" id="w-follow">${isFollowed ? 'Following ✓' : 'Follow'}</button><button type="button" class="m-btn" id="w-tw-prof">Profile</button>`
           : `<button type="button" class="m-btn ${isSaved ? '' : 'primary'}" id="w-save">${M_ICONS.save}<span>${isSaved ? 'Saved' : 'Watch Later'}</span></button>`}
+        ${s.qualities?.length > 1 ? `<select class="m-btn" id="w-q-bar" style="padding:0 12px;height:36px">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>Quality: ${esc(q.label)}</option>`).join('')}</select>` : ''}
         <button type="button" class="m-btn" id="w-share">${M_ICONS.share}<span>Share</span></button>
       </div>
     </div>
@@ -1393,8 +1462,10 @@ function renderWatch() {
     toast(idx >= 0 ? 'Unfollowed' : `Following ${s.displayName}!`);
     renderWatch();
   });
-  pane.querySelector('#w-open-ch')?.addEventListener('click', () => { if (!isTw) openChannelPage(s.channelId || s.channel); });
-  pane.querySelector('#w-open-ch-name')?.addEventListener('click', () => { if (!isTw) openChannelPage(s.channelId || s.channel); });
+  pane.querySelector('#w-open-ch')?.addEventListener('click', () => { if (isTw) openTwitchChannel(s.login); else openChannelPage(s.channelId || s.channel); });
+  pane.querySelector('#w-open-ch-name')?.addEventListener('click', () => { if (isTw) openTwitchChannel(s.login); else openChannelPage(s.channelId || s.channel); });
+  pane.querySelector('#w-tw-prof')?.addEventListener('click', () => openTwitchChannel(s.login));
+  pane.querySelector('#w-q-bar')?.addEventListener('change', (e) => { state.watchQualityIdx = Number(e.target.value); renderWatch(); });
   pane.querySelector('#w-sub-btn')?.addEventListener('click', (e) => {
     const now = toggleSub({ channelId: s.channelId, name: s.channel, avatar: s.avatar });
     e.currentTarget.classList.toggle('subbed', now);

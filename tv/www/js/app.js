@@ -1,6 +1,6 @@
 import {
   ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
-  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchGetStream,
+  getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchGetChannel, twitchGetStream,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
@@ -68,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.7.5', localVersionCode: 15, latestVersion: '',
+  localVersion: '1.8.0', localVersionCode: 16, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -795,7 +795,10 @@ function twCardHtml(s) {
       </button>
       <div class="tw-card-foot" style="padding:0 10px">
         ${s.game ? `<span class="tw-game-pill">${esc(s.game)}</span>` : '<span></span>'}
-        <button type="button" class="tw-mini-follow tv-focusable ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
+        <div style="display:flex;gap:5px">
+          <button type="button" class="tw-mini-follow tv-focusable" data-tw-prof="${esc(s.login)}" style="background:var(--ct-surface);border-color:var(--ct-border);color:var(--ct-text-muted)">Profile</button>
+          <button type="button" class="tw-mini-follow tv-focusable ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
+        </div>
       </div>
     </div>`;
 }
@@ -823,10 +826,13 @@ function renderTwitch() {
       </form>
       <div class="tv-track-list">${store.twitchFollows.map((f) => {
         const st = state.twFollowStatuses[f.login.toLowerCase()];
-        return `<button type="button" class="tv-track-row tv-focusable" data-tw-play="${esc(f.login)}">
-          ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
-          <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(f.displayName)} ${st?.isLive ? '<span style="color:#ff6b6b">● LIVE</span>' : ''}</div><div class="tv-track-sub">${st?.isLive ? esc(`${st.game || 'Live'} · ${st.viewersText}`) : `@${esc(f.login)} · Offline`}</div></div>
-        </button>`;
+        return `<div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="tv-track-row tv-focusable" data-tw-prof="${esc(f.login)}" style="flex:1">
+            ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
+            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(f.displayName)} ${st?.isLive ? '<span style="color:#ff6b6b">● LIVE</span>' : ''}</div><div class="tv-track-sub">${st?.isLive ? esc(`${st.game || 'Live'} · ${st.viewersText}`) : `@${esc(f.login)} · Offline`}</div></div>
+          </button>
+          ${st?.isLive ? `<button type="button" class="chip tw tv-focusable" data-tw-play="${esc(f.login)}">Watch</button>` : ''}
+        </div>`;
       }).join('') || `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}</div>
     ` : `
       ${state.twCats.length ? `<div class="tv-cat-row">${state.twCats.slice(0, 18).map((c) => `
@@ -865,6 +871,7 @@ function renderTwitch() {
 
 function bindTwItems(root) {
   hideBrokenImgs(root);
+  root.querySelectorAll('[data-tw-prof]').forEach((b) => b.onclick = () => openTwitchChannel(b.dataset.twProf));
   root.querySelectorAll('[data-tw-play]').forEach((b) => b.onclick = () => openTwitchStream(b.dataset.twPlay));
   root.querySelectorAll('[data-tw-f]').forEach((b) => b.onclick = () => {
     const login = b.dataset.twF;
@@ -1024,6 +1031,69 @@ async function openYtVideo(videoId, title = '', channel = '') {
   } catch (e) { toast(e.message); closeWatch(); }
 }
 
+async function openTwitchChannel(login) {
+  if (!login) return;
+  if (state.watchOpen) closeWatch();
+  switchTab('channel', true);
+  const pane = document.getElementById('pane-channel');
+  const goBackTab = () => { if (state.tabStack.length) switchTab(state.tabStack.pop(), true, false); else switchTab('twitch', true); };
+  pane.innerHTML = `<div class="chips-row"><button type="button" class="chip tv-focusable" id="tvtch-back">← Back</button><button type="button" class="chip tv-focusable" id="tvtch-home">Home</button></div><div class="tv-loading"><div class="tv-spinner"></div>Loading Twitch profile...</div>`;
+  pane.querySelector('#tvtch-back').onclick = goBackTab;
+  pane.querySelector('#tvtch-home').onclick = () => switchTab('home', true);
+  try {
+    const ch = await twitchGetChannel(login);
+    const isFol = store.twitchFollows.some((f) => f.login === ch.login);
+    pane.innerHTML = `
+      <div class="chips-row">
+        <button type="button" class="chip tv-focusable" id="tvtch-back">← Back</button>
+        <button type="button" class="chip tv-focusable" id="tvtch-home">Home</button>
+      </div>
+      <section class="tv-ch-hero" style="border-color:rgba(145,71,255,0.38)">
+        <div class="tv-ch-banner">${ch.banner ? `<img src="${esc(ch.banner)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
+        <div class="tv-ch-body">
+          <div class="tv-ch-left">
+            <span class="tv-ch-big-av" style="background:linear-gradient(135deg,#9147ff,#5c16c5)">${esc(ch.displayName.charAt(0).toUpperCase())}${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="">` : ''}</span>
+            <div style="min-width:0">
+              <h1 class="tv-ch-name">${esc(ch.displayName)} ${ch.isLive ? '<span class="thumb-badge live-pill" style="position:static;margin-left:8px;vertical-align:middle">LIVE</span>' : ''}</h1>
+              <div class="tv-ch-meta">${[`@${ch.login}`, ch.followersText].filter(Boolean).map(esc).join(' · ')}</div>
+            </div>
+          </div>
+          <button type="button" class="tv-sub-pill tv-focusable ${isFol ? 'subbed' : ''}" id="tvtch-follow-btn" style="${isFol ? '' : 'background:#9147ff;border-color:#9147ff'}">${isFol ? 'Following ✓' : '+ Follow'}</button>
+        </div>
+        ${ch.bio ? `<div class="ch-bio-text tv-focusable" tabindex="0">${esc(ch.bio)}</div>` : ''}
+      </section>
+      ${ch.isLive && ch.stream ? `
+        <div class="tv-sec-title" style="margin-top:0">Live Now</div>
+        <button type="button" class="video-card tw-card tv-focusable" id="tvtch-watch-live" style="max-width:460px;margin-bottom:18px">
+          <div class="thumb"><img src="${esc(ch.stream.thumbnail)}" alt=""><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge live-pill">LIVE</span></div>
+          <div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(ch.stream.title)}</h3><div class="video-meta">${[ch.stream.game, ch.stream.viewersText].filter(Boolean).map(esc).join(' · ')}</div></div></div>
+        </button>` : ''}
+      ${ch.vods.length ? `<div class="tv-sec-title">Recent Streams (${ch.vods.length})</div><div class="video-grid">${ch.vods.map((v) => `<div class="video-card"><div class="thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="thumb-badge">${esc(v.duration)}</span>` : ''}</div><div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.views)}</div></div></div></div>`).join('')}</div>` : ''}
+    `;
+    hideBrokenImgs(pane);
+    pane.querySelector('#tvtch-back').onclick = goBackTab;
+    pane.querySelector('#tvtch-home').onclick = () => switchTab('home', true);
+    pane.querySelector('#tvtch-watch-live')?.addEventListener('click', () => openTwitchStream(ch.login));
+    pane.querySelector('#tvtch-follow-btn').onclick = (e) => {
+      const idx = store.twitchFollows.findIndex((f) => f.login === ch.login);
+      if (idx >= 0) store.twitchFollows.splice(idx, 1);
+      else store.twitchFollows.unshift({ login: ch.login, displayName: ch.displayName, avatar: ch.avatar });
+      saveStore(); renderSidebarTwitch();
+      const now = idx < 0;
+      e.currentTarget.classList.toggle('subbed', now);
+      e.currentTarget.style.background = now ? '' : '#9147ff';
+      e.currentTarget.style.borderColor = now ? '' : '#9147ff';
+      e.currentTarget.textContent = now ? 'Following ✓' : '+ Follow';
+      toast(now ? `Following ${ch.displayName}!` : `Unfollowed ${ch.displayName}`);
+    };
+    setTimeout(() => focusFirst(pane), 40);
+  } catch (e) {
+    toast(e.message);
+    pane.innerHTML = `<div class="chips-row"><button type="button" class="chip tv-focusable" id="tvtch-back">← Back</button></div><div class="tv-loading">${esc(e.message)}</div>`;
+    pane.querySelector('#tvtch-back').onclick = goBackTab;
+  }
+}
+
 async function openTwitchStream(login) {
   lastFocused = getFocused(); destroyWatchMedia();
   document.getElementById('tv-audio-el')?.pause();
@@ -1162,6 +1232,8 @@ function renderWatch() {
               ${!isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-save">${store.watchLater.some((w) => w.videoId === s.videoId) ? 'Saved ✓' : 'Watch Later'}</button>` : ''}
               ${!isTw && (s.channelId || s.channel) ? `<button type="button" class="p-btn tv-focusable" id="tvw-channel">Channel</button>` : ''}
               ${!isTw && s.channelId ? `<button type="button" class="p-btn ${isSubscribed(s.channelId) ? '' : 'tw'} tv-focusable" id="tvw-sub" style="${isSubscribed(s.channelId) ? '' : 'background:var(--ct-accent);border-color:var(--ct-accent)'}">${isSubscribed(s.channelId) ? 'Subscribed ✓' : 'Subscribe'}</button>` : ''}
+              ${s.qualities?.length > 1 ? `<button type="button" class="p-btn tv-focusable" id="tvw-quality">Quality: ${esc(activeQ?.label || 'Auto')}</button>` : ''}
+              ${isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-tw-prof">Profile</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn ${isFol ? '' : 'tw'} tv-focusable" id="tvw-follow">${isFol ? 'Following ✓' : '+ Follow'}</button>` : ''}
               ${isTw ? `<button type="button" class="p-btn tv-focusable" id="tvw-chat">${state.chatOpen ? 'Hide Chat' : 'Show Chat'}</button>` : ''}
             </div>
@@ -1209,6 +1281,19 @@ function renderWatch() {
     e.currentTarget.style.borderColor = now ? '' : 'var(--ct-accent)';
     e.currentTarget.textContent = now ? 'Subscribed ✓' : 'Subscribe';
   });
+  ov.querySelector('#tvw-quality')?.addEventListener('click', () => {
+    if (!s.qualities?.length) return;
+    const prevTime = document.getElementById('tv-video')?.currentTime || 0;
+    state.watchQIdx = (state.watchQIdx + 1) % s.qualities.length;
+    const nextQ = s.qualities[state.watchQIdx];
+    toast(`Quality: ${nextQ.label}`);
+    renderWatch();
+    if (!s.isLive && prevTime > 1) {
+      const nv = document.getElementById('tv-video');
+      nv?.addEventListener('loadedmetadata', () => { try { nv.currentTime = prevTime; } catch {} }, { once: true });
+    }
+  });
+  ov.querySelector('#tvw-tw-prof')?.addEventListener('click', () => openTwitchChannel(s.login));
   ov.querySelector('#tvw-follow')?.addEventListener('click', (e) => {
     const idx = store.twitchFollows.findIndex((f) => f.login === s.login);
     if (idx >= 0) store.twitchFollows.splice(idx, 1);

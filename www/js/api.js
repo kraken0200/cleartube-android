@@ -608,6 +608,39 @@ export async function twitchSearch(query) {
   }));
 }
 
+export async function twitchGetChannel(loginRaw) {
+  const login = String(loginRaw || '').trim().toLowerCase().replace(/^.*twitch\.tv\//i, '').replace(/^@/, '').split(/[/?#]/)[0];
+  if (!login) throw new Error('Invalid Twitch channel.');
+  const d = await twitchGql(
+    `query($login:String!){user(login:$login){id login displayName description profileImageURL(width:300) bannerImageURL followers{totalCount} stream{id title viewersCount game{displayName name} previewImageURL(width:640,height:360)} videos(first:12,type:ARCHIVE){edges{node{id title lengthSeconds viewCount publishedAt previewThumbnailURL(width:320,height:180)}}}}}`,
+    { login }
+  );
+  const u = d?.user;
+  if (!u) throw new Error(`Twitch channel "${login}" not found.`);
+  return {
+    login: u.login,
+    displayName: u.displayName || u.login,
+    bio: u.description || '',
+    avatar: u.profileImageURL || '',
+    banner: u.bannerImageURL || '',
+    followersText: u.followers?.totalCount != null ? `${fmtCount(u.followers.totalCount)} followers` : '',
+    isLive: Boolean(u.stream),
+    stream: u.stream ? {
+      title: u.stream.title || `${u.displayName} Live`,
+      game: u.stream.game?.displayName || u.stream.game?.name || '',
+      viewersText: `${fmtCount(u.stream.viewersCount)} watching`,
+      thumbnail: u.stream.previewImageURL || ''
+    } : null,
+    vods: (u.videos?.edges || []).map(({ node }) => ({
+      id: node.id,
+      title: node.title || 'Broadcast',
+      duration: node.lengthSeconds ? fmtTime(node.lengthSeconds) : '',
+      views: node.viewCount != null ? `${fmtCount(node.viewCount)} views` : '',
+      thumbnail: node.previewThumbnailURL || ''
+    }))
+  };
+}
+
 export async function twitchGetStream(loginRaw) {
   const login = String(loginRaw || '').trim().toLowerCase().replace(/^.*twitch\.tv\//i, '').split(/[/?#]/)[0];
   const chData = await twitchGql(`query($login: String!) { user(login: $login) { login displayName profileImageURL(width: 100) followers { totalCount } stream { id title viewersCount game { displayName name } previewImageURL(width: 640, height: 360) } } }`, { login });
