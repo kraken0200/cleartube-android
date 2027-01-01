@@ -1,10 +1,15 @@
 package com.cleartube.tv;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -15,8 +20,10 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 @CapacitorPlugin(name = "ClearTubeUpdater")
 public class ClearTubeUpdater extends Plugin {
@@ -137,5 +144,85 @@ public class ClearTubeUpdater extends Plugin {
                 if (conn != null) conn.disconnect();
             }
         }).start();
+    }
+
+    @PluginMethod
+    public void saveBackup(PluginCall call) {
+        final String json = call.getString("data", "");
+        final String fileName = call.getString("fileName", "cleartube-tv-backup.json");
+        try {
+            Context ctx = getContext();
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver cr = ctx.getContentResolver();
+                try (Cursor cur = cr.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + "=?",
+                    new String[]{fileName}, null
+                )) {
+                    if (cur != null) {
+                        while (cur.moveToNext()) {
+                            long id = cur.getLong(0);
+                            cr.delete(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(id)), null, null);
+                        }
+                    }
+                } catch (Exception ignored) {}
+                ContentValues vals = new ContentValues();
+                vals.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                vals.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                vals.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ClearTube");
+                Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, vals);
+                if (uri != null) {
+                    try (OutputStream os = cr.openOutputStream(uri)) {
+                        if (os != null) os.write(bytes);
+                    }
+                }
+            } else {
+                File dir = new File(ctx.getExternalFilesDir(null), "ClearTube");
+                if (!dir.exists()) dir.mkdirs();
+                try (FileOutputStream os = new FileOutputStream(new File(dir, fileName))) {
+                    os.write(bytes);
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("location", "Downloads/ClearTube/" + fileName);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Backup failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void deleteBackup(PluginCall call) {
+        final String fileName = call.getString("fileName", "cleartube-tv-backup.json");
+        try {
+            Context ctx = getContext();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver cr = ctx.getContentResolver();
+                try (Cursor cur = cr.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + "=?",
+                    new String[]{fileName}, null
+                )) {
+                    if (cur != null) {
+                        while (cur.moveToNext()) {
+                            long id = cur.getLong(0);
+                            cr.delete(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(id)), null, null);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            } else {
+                File f = new File(new File(ctx.getExternalFilesDir(null), "ClearTube"), fileName);
+                if (f.exists()) f.delete();
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Delete backup failed: " + e.getMessage());
+        }
     }
 }

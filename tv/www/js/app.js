@@ -41,7 +41,7 @@ const SB_COLORS = { sponsor: '#22c55e', selfpromo: '#f59e0b', intro: '#06b6d4', 
 
 const defaultStore = {
   theme: 'obsidian', accent: '', corners: 'rounded', density: 'balanced', cards: 'standard', showHero: true, showHomeShorts: false, interests: [],
-  ecoMode: false, sponsorBlock: true, showChat: true,
+  ecoMode: false, autoBackup: true, sponsorBlock: true, showChat: true,
   history: [], watchProgress: {}, searchHistory: [], watchLater: [],
   subscriptions: [], subPrefs: { layout: 'grid', showChips: true, sort: 'latest' }, musicPlaylists: [],
   likedSongs: [], musicHistory: [], twitchFollows: []
@@ -50,7 +50,45 @@ let store = (() => {
   try { return { ...defaultStore, ...JSON.parse(localStorage.getItem(STORE_KEY) || '{}') }; }
   catch { return { ...defaultStore }; }
 })();
-const saveStore = () => localStorage.setItem(STORE_KEY, JSON.stringify(store));
+let backupTimer = null;
+const BACKUP_FILE = 'cleartube-tv-backup.json';
+
+async function writeBackupNow(manual = false) {
+  const payload = JSON.stringify({ app: 'cleartube-tv', savedAt: new Date().toISOString(), data: store }, null, 2);
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  if (plugin?.saveBackup) {
+    try {
+      const r = await plugin.saveBackup({ data: payload, fileName: BACKUP_FILE });
+      if (manual) toast(`Backup saved to ${r?.location || 'Downloads/ClearTube'}`);
+      return true;
+    } catch (e) { if (manual) toast(`Backup error: ${e?.message || e}`); }
+  }
+  if (manual) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+    a.download = BACKUP_FILE;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    toast('Downloaded cleartube-tv-backup.json!');
+  }
+  return false;
+}
+
+async function deleteBackupNow(showToast = true) {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  if (plugin?.deleteBackup) {
+    try { await plugin.deleteBackup({ fileName: BACKUP_FILE }); } catch {}
+  }
+  if (showToast) toast('Saved uninstall backup deleted');
+}
+
+const saveStore = () => {
+  localStorage.setItem(STORE_KEY, JSON.stringify(store));
+  if (store.autoBackup !== false && window.Capacitor?.Plugins?.ClearTubeUpdater?.saveBackup) {
+    clearTimeout(backupTimer);
+    backupTimer = setTimeout(() => writeBackupNow(false), 2500);
+  }
+};
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const avHtml = (src, name, isTw = false) => {
@@ -68,7 +106,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.8.0', localVersionCode: 16, latestVersion: '',
+  localVersion: '1.9.0', localVersionCode: 17, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1691,6 +1729,21 @@ function renderSettings() {
         <button type="button" class="chip tv-focusable" id="tvs-reset-layout">Reset Layout</button>
       </div>
     </div>
+
+    <div class="tv-set-card">
+      <div class="tv-upd-row">
+        <div>
+          <div class="tv-set-title">Backup &amp; Keep Data on Uninstall</div>
+          <div class="tv-upd-meta">Auto-saves subs, history, progress, playlists &amp; settings to Downloads/ClearTube/cleartube-tv-backup.json</div>
+        </div>
+        <button type="button" class="chip tv-focusable ${store.autoBackup !== false ? 'primary' : ''}" id="tvs-auto-bak">${store.autoBackup !== false ? 'ON' : 'OFF'}</button>
+      </div>
+      <div class="chips-row" style="margin-bottom:0">
+        <button type="button" class="chip primary tv-focusable" id="tvs-bak-now">Back Up Now</button>
+        <label class="tv-file-label tv-focusable" tabindex="0">Restore Backup (.json)<input type="file" id="tvs-bak-restore" accept=".json"></label>
+        <button type="button" class="chip tv-focusable" id="tvs-bak-del">Delete Saved Backup</button>
+      </div>
+    </div>
   `;
   pane.querySelectorAll('[data-th]').forEach((b) => b.onclick = () => { store.theme = b.dataset.th; store.accent = ''; saveStore(); applyTheme(); renderSettings(); toast(`Theme: ${b.textContent}`); });
   pane.querySelectorAll('[data-ac]').forEach((b) => b.onclick = () => { store.accent = b.dataset.ac; saveStore(); applyTheme(); renderSettings(); });
@@ -1727,6 +1780,25 @@ function renderSettings() {
   };
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Firestick Eco Mode ON' : 'Balanced Mode ON'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); };
+  pane.querySelector('#tvs-auto-bak')?.addEventListener('click', async () => {
+    store.autoBackup = store.autoBackup === false;
+    saveStore();
+    if (store.autoBackup) { await writeBackupNow(true); }
+    else { await deleteBackupNow(false); toast('Auto-backup OFF — uninstall backup deleted'); }
+    renderSettings();
+  });
+  pane.querySelector('#tvs-bak-now')?.addEventListener('click', () => writeBackupNow(true));
+  pane.querySelector('#tvs-bak-restore')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const incoming = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+      store = { ...defaultStore, ...incoming };
+      saveStore(); applyTheme(); renderSidebarSubs(); renderSidebarTwitch(); renderSettings();
+      toast('Backup restored! Subs, history & playlists loaded.');
+    } catch { toast('Invalid backup JSON file'); }
+  });
+  pane.querySelector('#tvs-bak-del')?.addEventListener('click', () => deleteBackupNow(true));
   pane.querySelector('#tvs-reset-layout')?.addEventListener('click', () => {
     store.theme = 'obsidian'; store.accent = ''; store.corners = 'rounded'; store.density = 'balanced'; store.cards = 'standard'; store.showHero = true;
     saveStore(); applyTheme(); renderSettings(); toast('Layout reset to default');
