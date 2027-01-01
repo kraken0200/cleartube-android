@@ -68,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.7.3', localVersionCode: 13, latestVersion: '',
+  localVersion: '1.7.4', localVersionCode: 14, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1347,6 +1347,13 @@ async function loadSubsFeed() {
     const res = await fetchSubscribedFeed(store.subscriptions, 10);
     state.subsFeed = Array.isArray(res) ? res : (res?.items || []);
     state.subsCursors = Array.isArray(res) ? [] : (res?.cursors || []);
+    let updated = false;
+    for (const c of (state.subsCursors || [])) {
+      if (!c.avatar) continue;
+      const sub = (store.subscriptions || []).find((s) => s.channelId === c.channelId);
+      if (sub && !sub.avatar) { sub.avatar = c.avatar; updated = true; }
+    }
+    if (updated) { saveStore(); renderSidebarSubs(); }
   } finally {
     state.subsFeedLoading = false;
     if (state.tab === 'subs') renderSubscriptions();
@@ -1416,7 +1423,7 @@ function renderSubscriptions() {
       <input type="text" class="tv-input tv-focusable" id="tvs-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
       <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Subscribe</button>
     </form>
-    ${sp.showChips !== false ? (subs.length ? `<div class="chips-row">${subs.slice(0, 40).map((s) => `<button type="button" class="chip tv-focusable" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:12px;font-size:0.9rem">Subscribe on any YouTube video/channel, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
+    ${sp.showChips !== false ? (subs.length ? `<div class="tv-sub-strip">${subs.map((s) => `<button type="button" class="tv-sub-avatar-btn tv-focusable" data-sub-ch="${esc(s.channelId)}" title="${esc(s.name)}"><span class="tv-sub-ring">${esc((s.name || 'C').trim().charAt(0).toUpperCase())}${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy" decoding="async">` : ''}</span><span class="tv-sub-name">${esc(s.name)}</span></button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:12px;font-size:0.9rem">Subscribe on any YouTube video/channel, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
     ${state.subsFeedLoading && !feed.length ? `<div class="tv-loading"><div class="tv-spinner"></div>Refreshing latest uploads...</div>` : feed.length ? `<div class="tv-sec-title">${state.subsFeedLoading ? 'Refreshing...' : 'Latest Uploads'} (${feed.length})</div><div class="${sp.layout === 'list' ? 'tv-subs-list' : 'video-grid'}" id="tvs-feed-grid">${feed.map(ytCardHtml).join('')}</div><div id="tvs-more-wrap" style="text-align:center;padding:24px">${(state.subsCursors || []).length ? `<button type="button" class="chip tv-focusable" id="tvs-more-btn">Load Older Videos</button><div id="tvs-sentinel" style="height:2px"></div>` : `<span style="color:var(--ct-text-dim)">Showing ${feed.length} videos</span>`}</div>` : ''}
   `;
   const saveSP = (patch) => { store.subPrefs = { ...sp, ...patch }; saveStore(); renderSubscriptions(); };

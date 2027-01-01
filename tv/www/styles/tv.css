@@ -511,6 +511,31 @@ html, body {
 .tv-prog-track { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(0,0,0,0.65); }
 .tv-prog-fill { height: 100%; background: var(--ct-accent); }
 
+/* Horizontal Scrollable Subscriptions Avatar Strip (60fps zero-blur) */
+.tv-sub-strip {
+  display: flex; flex-direction: row; flex-wrap: nowrap; gap: 14px;
+  overflow-x: auto; overflow-y: hidden; padding: 8px 4px 14px;
+  scrollbar-width: none;
+}
+.tv-sub-strip::-webkit-scrollbar { display: none; }
+.tv-sub-avatar-btn {
+  flex: 0 0 96px; width: 96px; border: 1px solid transparent; border-radius: var(--ct-radius);
+  background: transparent; color: var(--ct-text-muted); padding: 8px 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.tv-sub-ring {
+  width: 68px; height: 68px; border-radius: 99px;
+  background: linear-gradient(135deg, var(--ct-accent), #6366f1);
+  color: #fff; font-weight: 800; font-size: 1.5rem;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative; border: 2px solid var(--ct-border-strong);
+}
+.tv-sub-ring img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tv-sub-name {
+  width: 100%; font-size: 0.78rem; font-weight: 600; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ct-text);
+}
+
 /* Shorts */
 .tv-shorts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
 .tv-short-card {

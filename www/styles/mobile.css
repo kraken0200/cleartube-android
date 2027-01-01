@@ -936,6 +936,32 @@ html, body {
 .m-prog-track { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,0.65); }
 .m-prog-fill { height: 100%; background: var(--ct-accent); }
 
+/* Horizontal Scrollable Subscriptions Avatar Strip */
+.m-sub-strip {
+  display: flex; flex-direction: row; flex-wrap: nowrap; gap: 12px;
+  overflow-x: auto; overflow-y: hidden; padding: 6px 2px 12px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.m-sub-strip::-webkit-scrollbar { display: none; }
+.m-sub-avatar-btn {
+  flex: 0 0 74px; width: 74px; border: none; background: transparent;
+  color: var(--ct-text-muted); padding: 4px 2px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.m-sub-avatar-btn:active { opacity: 0.78; }
+.m-sub-ring {
+  width: 56px; height: 56px; border-radius: 99px;
+  background: linear-gradient(135deg, var(--ct-accent), #6366f1);
+  color: #fff; font-weight: 800; font-size: 1.25rem;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; position: relative; border: 2px solid var(--ct-border-strong);
+}
+.m-sub-ring img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.m-sub-name {
+  width: 100%; font-size: 0.72rem; font-weight: 600; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ct-text);
+}
+
 /* Android Tablet / Wide Screen Desktop-Style Layout! */
 @media (min-width: 768px) {
   .m-shell {

@@ -186,10 +186,10 @@ jobs:
         run: |
           cat <<EOF > version.json
           {
-            "androidVersion": "1.9.3",
-            "androidVersionCode": 14,
-            "tvVersion": "1.7.3",
-            "tvVersionCode": 13,
+            "androidVersion": "1.9.4",
+            "androidVersionCode": 15,
+            "tvVersion": "1.7.4",
+            "tvVersionCode": 14,
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
             "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
             "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk"

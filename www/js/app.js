@@ -116,8 +116,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.9.3',
-  localVersionCode: 14,
+  localVersion: '1.9.4',
+  localVersionCode: 15,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -1599,6 +1599,14 @@ async function loadSubsFeed() {
     const res = await fetchSubscribedFeed(store.subscriptions, 10);
     state.subsFeed = Array.isArray(res) ? res : (res?.items || []);
     state.subsCursors = Array.isArray(res) ? [] : (res?.cursors || []);
+    // Backfill real YouTube profile pictures onto imported subscriptions!
+    let updated = false;
+    for (const c of (state.subsCursors || [])) {
+      if (!c.avatar) continue;
+      const sub = (store.subscriptions || []).find((s) => s.channelId === c.channelId);
+      if (sub && !sub.avatar) { sub.avatar = c.avatar; updated = true; }
+    }
+    if (updated) saveStore();
   } finally {
     state.subsFeedLoading = false;
     if (state.tab === 'subs') renderSubscriptions();
@@ -1682,7 +1690,7 @@ function renderSubscriptions() {
       <input type="text" id="sub-add-ch-inp" placeholder="Add YouTube channel by @handle or URL...">
       <button type="submit" class="m-pill-btn primary" style="height:26px">Subscribe</button>
     </form>
-    ${sp.showChips !== false ? (subs.length ? `<div class="m-chips">${subs.slice(0, 40).map((s) => `<button type="button" class="m-chip" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Subscribe to any YouTuber, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
+    ${sp.showChips !== false ? (subs.length ? `<div class="m-sub-strip">${subs.map((s) => `<button type="button" class="m-sub-avatar-btn" data-sub-ch="${esc(s.channelId)}" title="${esc(s.name)}"><span class="m-sub-ring">${esc((s.name || 'C').trim().charAt(0).toUpperCase())}${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy" decoding="async">` : ''}</span><span class="m-sub-name">${esc(s.name)}</span></button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Subscribe to any YouTuber, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
     ${state.subsFeedLoading && !feed.length ? `<div class="m-loading"><div class="m-spinner"></div>Refreshing latest uploads...</div>` : feed.length ? `<div class="m-sec-head"><span>${state.subsFeedLoading ? 'Refreshing...' : 'Latest Uploads'} (${feed.length})</span></div><div class="m-grid ${sp.layout === 'list' ? 'm-subs-list' : ''}" id="sub-feed-grid" style="margin-bottom:14px">${feed.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${v.age ? ` · ${esc(v.age)}` : ''}</div></div></div></article>`).join('')}</div><div id="sub-more-wrap" style="text-align:center;padding:12px 0 22px">${(state.subsCursors || []).length ? `<button type="button" class="m-pill-btn" id="sub-more-btn">Load Older Videos</button><div id="sub-sentinel" style="height:2px"></div>` : `<span class="m-card-meta">Showing ${feed.length} videos</span>`}</div>` : ''}
   `;
   const saveSP = (patch) => { store.subPrefs = { ...sp, ...patch }; saveStore(); renderSubscriptions(); };
@@ -1710,6 +1718,7 @@ function renderSubscriptions() {
     } catch (err) { toast(err.message); }
   });
   pane.querySelectorAll('[data-sub-ch]').forEach((b) => b.addEventListener('click', () => openChannelPage(b.dataset.subCh)));
+  hideBrokenImgs(pane);
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
   pane.querySelector('#sub-more-btn')?.addEventListener('click', loadMoreSubsFeed);
   attachSubsObs();
