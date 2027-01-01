@@ -203,30 +203,86 @@ export async function ytGetChannel(channelIdOrInput, tab = 'videos') {
     subscribersText,
     videosCountText,
     description,
+    continuation: findContinuation(data?.contents || data),
     url: `https://www.youtube.com/channel/${browseId}`,
     items
   };
 }
 
-export async function fetchSubscribedFeed(subs = []) {
-  const pick = (subs || []).filter((s) => s?.channelId).slice(0, 8);
-  if (!pick.length) return [];
+export async function fetchSubscribedFeed(subs = [], perChannelLimit = 10) {
+  const pick = (subs || []).filter((s) => s?.channelId).slice(0, 14);
+  if (!pick.length) return { items: [], cursors: [] };
   const results = await Promise.all(
-    pick.map((s) => ytGetChannel(s.channelId, 'videos').then((c) => c.items.slice(0, 3)).catch(() => []))
+    pick.map((s) =>
+      ytGetChannel(s.channelId, 'videos')
+        .then((c) => ({
+          channelId: c.channelId,
+          name: c.name,
+          avatar: c.avatar,
+          continuation: c.continuation || null,
+          items: c.items.slice(0, perChannelLimit)
+        }))
+        .catch(() => null)
+    )
   );
-  // Interleave so every subscribed creator shows up near the top!
+  const valid = results.filter(Boolean);
   const out = [];
   const seen = new Set();
-  for (let round = 0; round < 3; round++) {
-    for (const arr of results) {
-      const it = arr[round];
+  for (let round = 0; round < perChannelLimit; round++) {
+    for (const ch of valid) {
+      const it = ch.items[round];
       if (it?.videoId && !seen.has(it.videoId)) {
         seen.add(it.videoId);
         out.push(it);
       }
     }
   }
-  return out;
+  const cursors = valid
+    .filter((c) => c.continuation)
+    .map((c) => ({ channelId: c.channelId, name: c.name, avatar: c.avatar, token: c.continuation }));
+  return { items: out, cursors };
+}
+
+export async function fetchMoreSubscribedFeed(cursors = [], existingIds = new Set()) {
+  const active = (cursors || []).filter((c) => c?.token).slice(0, 10);
+  if (!active.length) return { items: [], cursors: [] };
+  const results = await Promise.all(
+    active.map(async (c) => {
+      try {
+        const next = await postJson('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+          context: YT_CTX,
+          continuation: c.token
+        });
+        const items = walkChannelVideos(next).slice(0, 12).map((it) => ({
+          ...it,
+          channel: c.name,
+          channelId: c.channelId,
+          avatar: c.avatar
+        }));
+        const nextToken = findContinuation(next);
+        return {
+          items,
+          cursor: nextToken && nextToken !== c.token ? { ...c, token: nextToken } : null
+        };
+      } catch {
+        return { items: [], cursor: null };
+      }
+    })
+  );
+  const out = [];
+  const seen = new Set(existingIds);
+  const maxLen = Math.max(0, ...results.map((r) => r.items.length));
+  for (let round = 0; round < maxLen; round++) {
+    for (const r of results) {
+      const it = r.items[round];
+      if (it?.videoId && !seen.has(it.videoId)) {
+        seen.add(it.videoId);
+        out.push(it);
+      }
+    }
+  }
+  const nextCursors = results.map((r) => r.cursor).filter(Boolean);
+  return { items: out, cursors: nextCursors };
 }
 
 export function parseTakeoutSubsCsv(csvText) {

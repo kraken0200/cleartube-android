@@ -4,7 +4,7 @@ import {
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, fmtTime
 } from './api.js';
 import {
-  ytGetChannel, fetchSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
+  ytGetChannel, fetchSubscribedFeed, fetchMoreSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
   ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks,
   ytGetWatchMeta, ytGetComments
 } from './features.js';
@@ -63,12 +63,12 @@ const state = {
   searchQuery: '', searchResults: [], searchSugs: [], shortsVideos: [],
   musicQuery: '', musicTab: 'search', musicTracks: [], musicQueue: [], musicIdx: -1, musicCur: null,
   activePlId: null, channelPage: null, channelTab: 'videos', channelLoading: false,
-  subsFeed: [], subsFeedLoading: false,
+  subsFeed: [], subsCursors: [], subsFeedLoading: false, subsLoadingMore: false,
   twTab: 'browse', twGame: '', twStreams: [], twCats: [], twFollowStatuses: {},
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.7.0', localVersionCode: 10, latestVersion: '',
+  localVersion: '1.7.1', localVersionCode: 11, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -260,7 +260,7 @@ function switchTab(tab, focusContent = false, push = true) {
   if (tab === 'search') renderSearch();
   if (tab === 'subs') {
     renderSubscriptions();
-    if ((store.subscriptions || []).length && !state.subsFeed.length && !state.subsFeedLoading) loadSubsFeed();
+    if ((store.subscriptions || []).length && !state.subsFeedLoading) loadSubsFeed();
   }
   if (tab === 'library') renderLibrary();
   if (tab === 'settings') renderSettings();
@@ -1275,12 +1275,62 @@ function renderWatch() {
 }
 
 // ---------------- SUBSCRIPTIONS TAB ----------------
+let tvSubsObs = null;
+
+function attachTvSubsObs() {
+  if (tvSubsObs) { tvSubsObs.disconnect(); tvSubsObs = null; }
+  const sent = document.getElementById('tvs-sentinel');
+  if (!sent || !(state.subsCursors || []).length || state.tab !== 'subs') return;
+  tvSubsObs = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && state.tab === 'subs') loadMoreSubsFeed();
+  }, { root: document.getElementById('tv-stage-scroll'), rootMargin: '650px' });
+  tvSubsObs.observe(sent);
+}
+
 async function loadSubsFeed() {
-  if (!(store.subscriptions || []).length) { toast('Subscribe to a channel or import CSV first!'); return; }
+  if (!(store.subscriptions || []).length) { toast('Subscribe to a channel or import first!'); return; }
   state.subsFeedLoading = true;
   if (state.tab === 'subs') renderSubscriptions();
-  try { state.subsFeed = await fetchSubscribedFeed(store.subscriptions); }
-  finally { state.subsFeedLoading = false; if (state.tab === 'subs') renderSubscriptions(); }
+  try {
+    const res = await fetchSubscribedFeed(store.subscriptions, 10);
+    state.subsFeed = Array.isArray(res) ? res : (res?.items || []);
+    state.subsCursors = Array.isArray(res) ? [] : (res?.cursors || []);
+  } finally {
+    state.subsFeedLoading = false;
+    if (state.tab === 'subs') renderSubscriptions();
+  }
+}
+
+async function loadMoreSubsFeed() {
+  if (state.subsLoadingMore || !(state.subsCursors || []).length) return;
+  state.subsLoadingMore = true;
+  const btn = document.getElementById('tvs-more-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading older videos...'; }
+  try {
+    const seen = new Set((state.subsFeed || []).map((v) => v.videoId));
+    const res = await fetchMoreSubscribedFeed(state.subsCursors, seen);
+    state.subsCursors = res.cursors || [];
+    if (res.items?.length) {
+      state.subsFeed = [...(state.subsFeed || []), ...res.items];
+      const grid = document.getElementById('tvs-feed-grid');
+      if (grid) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = res.items.map(ytCardHtml).join('');
+        while (tmp.firstElementChild) grid.appendChild(tmp.firstElementChild);
+        bindYtCards(grid);
+      }
+    }
+  } finally {
+    state.subsLoadingMore = false;
+    const foot = document.getElementById('tvs-more-wrap');
+    if (foot) {
+      foot.innerHTML = (state.subsCursors || []).length
+        ? `<button type="button" class="chip tv-focusable" id="tvs-more-btn">Load Older Videos</button><div id="tvs-sentinel" style="height:2px"></div>`
+        : `<span style="color:var(--ct-text-dim)">Reached the end (${state.subsFeed.length} videos loaded)</span>`;
+      foot.querySelector('#tvs-more-btn')?.addEventListener('click', loadMoreSubsFeed);
+    }
+    attachTvSubsObs();
+  }
 }
 
 function renderSubscriptions() {
@@ -1315,7 +1365,7 @@ function renderSubscriptions() {
       <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Subscribe</button>
     </form>
     ${sp.showChips !== false ? (subs.length ? `<div class="chips-row">${subs.slice(0, 40).map((s) => `<button type="button" class="chip tv-focusable" data-sub-ch="${esc(s.channelId)}">${esc(s.name)}</button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:12px;font-size:0.9rem">Subscribe on any YouTube video/channel, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
-    ${state.subsFeedLoading ? `<div class="tv-loading"><div class="tv-spinner"></div>Loading latest uploads...</div>` : feed.length ? `<div class="tv-sec-title">Latest Uploads</div><div class="${sp.layout === 'list' ? 'tv-subs-list' : 'video-grid'}">${feed.map(ytCardHtml).join('')}</div>` : ''}
+    ${state.subsFeedLoading && !feed.length ? `<div class="tv-loading"><div class="tv-spinner"></div>Refreshing latest uploads...</div>` : feed.length ? `<div class="tv-sec-title">${state.subsFeedLoading ? 'Refreshing...' : 'Latest Uploads'} (${feed.length})</div><div class="${sp.layout === 'list' ? 'tv-subs-list' : 'video-grid'}" id="tvs-feed-grid">${feed.map(ytCardHtml).join('')}</div><div id="tvs-more-wrap" style="text-align:center;padding:24px">${(state.subsCursors || []).length ? `<button type="button" class="chip tv-focusable" id="tvs-more-btn">Load Older Videos</button><div id="tvs-sentinel" style="height:2px"></div>` : `<span style="color:var(--ct-text-dim)">Showing ${feed.length} videos</span>`}</div>` : ''}
   `;
   const saveSP = (patch) => { store.subPrefs = { ...sp, ...patch }; saveStore(); renderSubscriptions(); };
   pane.querySelector('#tvs-load-feed')?.addEventListener('click', loadSubsFeed);
@@ -1341,7 +1391,9 @@ function renderSubscriptions() {
     } catch (err) { toast(err.message); }
   });
   pane.querySelectorAll('[data-sub-ch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.subCh, 'videos'));
+  pane.querySelector('#tvs-more-btn')?.addEventListener('click', loadMoreSubsFeed);
   bindYtCards(pane);
+  attachTvSubsObs();
 }
 
 // ---------------- LIBRARY (WATCH LATER & WATCH HISTORY) ----------------
