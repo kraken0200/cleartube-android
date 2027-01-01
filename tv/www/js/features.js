@@ -458,7 +458,7 @@ function findCommentsToken(node) {
 }
 
 export async function ytGetComments(continuationToken) {
-  if (!continuationToken) return [];
+  if (!continuationToken) return { comments: [], nextToken: null };
   try {
     const c = await postJson('https://www.youtube.com/youtubei/v1/next?prettyPrint=false', {
       context: YT_CTX,
@@ -496,8 +496,20 @@ export async function ytGetComments(continuationToken) {
       };
       walkLegacy(c);
     }
-    return out.slice(0, 30);
-  } catch { return []; }
+    let nextToken = null;
+    const findNext = (n) => {
+      if (!n || typeof n !== 'object' || nextToken) return;
+      if (n.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token) {
+        nextToken = n.continuationItemRenderer.continuationEndpoint.continuationCommand.token;
+        return;
+      }
+      if (Array.isArray(n)) n.forEach(findNext);
+      else Object.values(n).forEach(findNext);
+    };
+    findNext(c);
+    if (nextToken === continuationToken) nextToken = null;
+    return { comments: out, nextToken };
+  } catch { return { comments: [], nextToken: null }; }
 }
 
 export async function ytGetWatchMeta(videoId) {

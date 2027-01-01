@@ -68,7 +68,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '1.6.0', localVersionCode: 9, latestVersion: '',
+  localVersion: '1.7.0', localVersionCode: 10, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -482,7 +482,7 @@ function renderChannel() {
         </div>
         <button type="button" class="tv-sub-pill tv-focusable ${subbed ? 'subbed' : ''}" id="ch-sub-btn">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
       </div>
-      ${ch.description ? `<div class="ch-bio-text">${esc(ch.description)}</div>` : ''}
+      ${ch.description ? `<div class="ch-bio-text tv-focusable" tabindex="0">${esc(ch.description)}</div>` : ''}
       <div class="chips-row" style="padding:0 22px 16px;margin-bottom:0">
         ${['videos', 'shorts', 'live'].map((t) => `<button type="button" class="chip tv-focusable ${state.channelTab === t ? 'active' : ''}" data-ch-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
       </div>
@@ -972,11 +972,13 @@ async function openYtVideo(videoId, title = '', channel = '') {
     };
     state.watchQIdx = 0; renderWatch();
     if (meta?.commentsToken) {
-      ytGetComments(meta.commentsToken).then((cmts) => {
+      ytGetComments(meta.commentsToken).then((res) => {
         if (state.watchItem?.videoId !== videoId) return;
-        state.watchItem.comments = cmts; state.watchItem.commentsLoading = false;
-        const box = document.getElementById('tv-comments-wrap');
-        if (box) box.innerHTML = cmts.length ? cmts.map((c) => `<div class="tv-comment-item"><strong>${esc(c.author)}</strong><span style="color:var(--ct-text-dim);font-size:0.75rem">${esc(c.time)}</span><div style="margin-top:3px;color:var(--ct-text-muted)">${esc(c.text)}</div></div>`).join('') : '<div style="color:var(--ct-text-dim);font-size:0.84rem">No comments available.</div>';
+        const list = Array.isArray(res) ? res : (res?.comments || []);
+        state.watchItem.comments = list;
+        state.watchItem.commentsNextToken = Array.isArray(res) ? null : (res?.nextToken || null);
+        state.watchItem.commentsLoading = false;
+        updateTvCommentsDom(videoId);
       });
     }
     if (realChId) {
@@ -1036,6 +1038,46 @@ function connectChat(login) {
       }
     };
   } catch { if (st) st.textContent = 'Offline'; }
+}
+
+function updateTvCommentsDom(videoId) {
+  const box = document.getElementById('tv-comments-wrap');
+  const head = document.getElementById('tv-comments-head');
+  if (!box || !state.watchItem || state.watchItem.videoId !== videoId) return;
+  const cmts = state.watchItem.comments || [];
+  const nextTok = state.watchItem.commentsNextToken || null;
+  if (head) head.textContent = `Comments${cmts.length ? ` (${cmts.length}${nextTok ? '+' : ''})` : ''}`;
+  box.innerHTML = cmts.length
+    ? cmts.map((c) => `<div class="tv-comment-item tv-focusable" tabindex="0"><strong>${esc(c.author)}</strong><span style="color:var(--ct-text-dim);font-size:0.75rem">${esc(c.time)}</span><div style="margin-top:3px;color:var(--ct-text-muted)">${esc(c.text)}</div></div>`).join('')
+      + (nextTok ? `<button type="button" class="chip primary tv-focusable" id="tv-comments-more" style="align-self:center;margin:6px 0">Load More Comments</button>` : '')
+    : '<div style="color:var(--ct-text-dim);font-size:0.84rem">No comments available.</div>';
+  const moreBtn = document.getElementById('tv-comments-more');
+  const scroller = document.querySelector('#tv-info-panel .tv-info-scroll');
+  const loadMore = async () => {
+    const tok = state.watchItem?.commentsNextToken;
+    if (!tok || state.watchItem.commentsFetchingMore) return;
+    state.watchItem.commentsFetchingMore = true;
+    if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = 'Loading...'; }
+    try {
+      const res = await ytGetComments(tok);
+      if (state.watchItem?.videoId !== videoId) return;
+      const fresh = Array.isArray(res) ? res : (res?.comments || []);
+      state.watchItem.comments = [...(state.watchItem.comments || []), ...fresh];
+      state.watchItem.commentsNextToken = Array.isArray(res) ? null : (res?.nextToken || null);
+    } finally {
+      if (state.watchItem?.videoId === videoId) {
+        state.watchItem.commentsFetchingMore = false;
+        updateTvCommentsDom(videoId);
+      }
+    }
+  };
+  moreBtn?.addEventListener('click', loadMore);
+  if (scroller && !scroller.dataset.cBound) {
+    scroller.dataset.cBound = '1';
+    scroller.addEventListener('scroll', () => {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 140) loadMore();
+    }, { passive: true });
+  }
 }
 
 function renderWatch() {
@@ -1101,8 +1143,8 @@ function renderWatch() {
       <div class="tv-info-scroll">
         <div class="tv-info-block"><h4>Description</h4>${esc(s.description || 'No description provided.')}</div>
         <div class="tv-info-block" id="tv-bio-wrap" style="display:${s.channelBio ? 'block' : 'none'}">${s.channelBio ? `<h4>About ${esc(s.channel)}</h4>${esc(s.channelBio.slice(0, 420))}` : ''}</div>
-        <h4 style="margin:4px 0 0;font-size:0.9rem">Comments</h4>
-        <div id="tv-comments-wrap" style="display:flex;flex-direction:column;gap:8px">${s.commentsLoading ? '<div style="color:var(--ct-text-dim);font-size:0.84rem">Loading comments...</div>' : (s.comments?.length ? s.comments.map((c) => `<div class="tv-comment-item"><strong>${esc(c.author)}</strong><span style="color:var(--ct-text-dim);font-size:0.75rem">${esc(c.time)}</span><div style="margin-top:3px;color:var(--ct-text-muted)">${esc(c.text)}</div></div>`).join('') : '<div style="color:var(--ct-text-dim);font-size:0.84rem">No comments available.</div>')}</div>
+        <h4 id="tv-comments-head" style="margin:4px 0 0;font-size:0.9rem">Comments${s.comments?.length ? ` (${s.comments.length}${s.commentsNextToken ? '+' : ''})` : ''}</h4>
+        <div id="tv-comments-wrap" style="display:flex;flex-direction:column;gap:8px">${s.commentsLoading ? '<div style="color:var(--ct-text-dim);font-size:0.84rem">Loading comments...</div>' : ''}</div>
       </div>
     </aside>` : ''}
     ${isTw ? `<aside class="live-chat-panel ${state.chatOpen ? '' : 'collapsed'}" id="tv-chat-panel"><div class="lc-head"><span><span class="live-chat-dot"></span>Twitch Chat</span><span id="tv-chat-status" style="color:var(--ct-text-dim);font-size:0.8rem">Connecting...</span></div><div class="lc-list" id="tv-chat-list"></div></aside>` : ''}
@@ -1150,6 +1192,7 @@ function renderWatch() {
     e.currentTarget.textContent = state.chatOpen ? 'Hide Chat' : 'Show Chat';
   });
 
+  if (!isTw && !s.commentsLoading) updateTvCommentsDom(s.videoId);
   if (s.mode === 'embed' || !activeQ?.videoUrl) { setFocus(ov.querySelector('#tvw-back'), false); return; }
 
   const video = document.getElementById('tv-video');

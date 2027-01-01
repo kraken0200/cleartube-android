@@ -788,13 +788,21 @@ html, body {
 }
 .m-ch-link:hover { color: var(--ct-accent); }
 .m-sub-pill {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 10px; border-radius: 99px;
-  border: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
-  background: var(--ct-accent-soft); color: var(--ct-text);
-  font-size: 0.72rem; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 10px 22px; min-height: 40px; border-radius: 99px;
+  border: 1px solid var(--ct-accent);
+  background: var(--ct-accent); color: #fff;
+  font-size: 0.9rem; font-weight: 800; letter-spacing: 0.01em; cursor: pointer;
+  flex-shrink: 0;
 }
-.m-sub-pill.subbed { background: var(--ct-surface-2); border-color: var(--ct-border); color: var(--ct-text-muted); }
+.m-sub-pill.subbed { background: var(--ct-surface-2); border-color: var(--ct-border-strong); color: var(--ct-text-muted); }
+.m-ch-bio {
+  padding: 10px 14px; margin: 0 12px 10px;
+  max-height: 118px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+  border-radius: var(--ct-radius-sm); background: var(--ct-surface-2);
+  border: 1px solid var(--ct-border); font-size: 0.82rem; line-height: 1.45;
+  color: var(--ct-text-muted); -webkit-overflow-scrolling: touch;
+}
 .m-unavail { opacity: 0.55; }
 .m-unavail-badge {
   display: inline-block; margin-left: 5px; padding: 1px 5px; border-radius: 4px;
@@ -900,7 +908,10 @@ html, body {
   background: var(--ct-surface); border: 1px solid var(--ct-border);
   font-size: 0.8rem; line-height: 1.42; color: var(--ct-text-muted);
 }
-.m-comment-list { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 16px; }
+.m-comment-list {
+  display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px;
+  max-height: 460px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
 .m-comment-row {
   display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--ct-radius);
   background: var(--ct-surface); border: 1px solid var(--ct-border);

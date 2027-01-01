@@ -112,8 +112,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '1.8.0',
-  localVersionCode: 10,
+  localVersion: '1.9.0',
+  localVersionCode: 11,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -484,9 +484,9 @@ function renderChannel() {
             <div class="m-card-meta">${[ch.handle, ch.subscribersText, ch.videosCountText].filter(Boolean).map(esc).join(' · ')}</div>
           </div>
         </div>
-        <button type="button" class="m-btn ${subbed ? '' : 'primary'}" id="ch-sub-btn">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
+        <button type="button" class="m-sub-pill ${subbed ? 'subbed' : ''}" id="ch-sub-btn">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
       </div>
-      ${ch.description ? `<div class="m-card-meta" style="padding:0 14px 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(ch.description)}</div>` : ''}
+      ${ch.description ? `<div class="m-ch-bio">${esc(ch.description)}</div>` : ''}
       <div class="m-chips" style="padding:0 12px 10px">
         ${['videos', 'shorts', 'live'].map((t) => `<button type="button" class="m-chip ${state.channelTab === t ? 'active' : ''}" data-ch-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
       </div>
@@ -1132,12 +1132,13 @@ async function openYtVideo(videoId, title = '', channel = '') {
 
     // Load comments & channel bio asynchronously without blocking playback!
     if (meta?.commentsToken) {
-      ytGetComments(meta.commentsToken).then((cmts) => {
+      ytGetComments(meta.commentsToken).then((res) => {
         if (state.watchItem?.videoId !== videoId) return;
-        state.watchItem.comments = cmts;
+        const list = Array.isArray(res) ? res : (res?.comments || []);
+        state.watchItem.comments = list;
+        state.watchItem.commentsNextToken = Array.isArray(res) ? null : (res?.nextToken || null);
         state.watchItem.commentsLoading = false;
-        const box = document.getElementById('w-comments-wrap');
-        if (box) box.innerHTML = renderCommentsHtml(cmts);
+        updateMobileCommentsDom(videoId);
       });
     }
     if (realChId) {
@@ -1156,7 +1157,41 @@ async function openYtVideo(videoId, title = '', channel = '') {
   }
 }
 
-function renderCommentsHtml(comments = []) {
+function updateMobileCommentsDom(videoId) {
+  const box = document.getElementById('w-comments-wrap');
+  const head = document.getElementById('w-comments-head');
+  if (!box || !state.watchItem || state.watchItem.videoId !== videoId) return;
+  const cmts = state.watchItem.comments || [];
+  const nextTok = state.watchItem.commentsNextToken || null;
+  if (head) head.textContent = `Comments${cmts.length ? ` (${cmts.length}${nextTok ? '+' : ''})` : ''}`;
+  box.innerHTML = renderCommentsHtml(cmts, nextTok);
+  const moreBtn = document.getElementById('w-comments-more');
+  const scroller = box.querySelector('.m-comment-list');
+  const loadMore = async () => {
+    const tok = state.watchItem?.commentsNextToken;
+    if (!tok || state.watchItem.commentsFetchingMore) return;
+    state.watchItem.commentsFetchingMore = true;
+    if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = 'Loading more comments...'; }
+    try {
+      const res = await ytGetComments(tok);
+      if (state.watchItem?.videoId !== videoId) return;
+      const fresh = Array.isArray(res) ? res : (res?.comments || []);
+      state.watchItem.comments = [...(state.watchItem.comments || []), ...fresh];
+      state.watchItem.commentsNextToken = Array.isArray(res) ? null : (res?.nextToken || null);
+    } finally {
+      if (state.watchItem?.videoId === videoId) {
+        state.watchItem.commentsFetchingMore = false;
+        updateMobileCommentsDom(videoId);
+      }
+    }
+  };
+  moreBtn?.addEventListener('click', loadMore);
+  scroller?.addEventListener('scroll', () => {
+    if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 120) loadMore();
+  }, { passive: true });
+}
+
+function renderCommentsHtml(comments = [], nextToken = null) {
   if (!comments.length) return `<div class="m-card-meta" style="padding:0 12px 14px">No comments available.</div>`;
   return `<div class="m-comment-list">${comments.map((c) => `
     <div class="m-comment-row">
@@ -1166,7 +1201,9 @@ function renderCommentsHtml(comments = []) {
         <div>${esc(c.text)}</div>
         ${c.likes ? `<div class="m-card-meta" style="margin-top:4px">${esc(c.likes)} likes</div>` : ''}
       </div>
-    </div>`).join('')}</div>`;
+    </div>`).join('')}
+    ${nextToken ? `<button type="button" class="m-pill-btn primary" id="w-comments-more" style="align-self:center;margin:4px 0 8px">Load More Comments</button>` : ''}
+  </div>`;
 }
 
 async function openTwitchStream(loginOrUrl) {
@@ -1298,8 +1335,8 @@ function renderWatch() {
         ${s.description && s.description.length > 160 ? `<button type="button" class="m-pill-btn" id="w-desc-tog" style="margin-top:8px;height:26px">${s.descExpanded ? 'Show less' : 'Show more'}</button>` : ''}
       </div>
       <div class="m-bio-box" id="w-bio-wrap" style="display:${s.channelBio ? 'block' : 'none'}">${s.channelBio ? `<strong style="color:var(--ct-text);display:block;margin-bottom:4px">About ${esc(s.channel)}</strong>${esc(s.channelBio.slice(0, 420))}${s.channelBio.length > 420 ? '…' : ''}` : ''}</div>
-      <div style="padding:0 12px"><div class="m-sec-head"><span>Comments${s.comments?.length ? ` (${s.comments.length})` : ''}</span></div></div>
-      <div id="w-comments-wrap">${s.commentsLoading ? `<div class="m-card-meta" style="padding:0 12px 12px">Loading comments...</div>` : renderCommentsHtml(s.comments || [])}</div>
+      <div style="padding:0 12px"><div class="m-sec-head"><span id="w-comments-head">Comments${s.comments?.length ? ` (${s.comments.length}${s.commentsNextToken ? '+' : ''})` : ''}</span></div></div>
+      <div id="w-comments-wrap">${s.commentsLoading ? `<div class="m-card-meta" style="padding:0 12px 12px">Loading comments...</div>` : renderCommentsHtml(s.comments || [], s.commentsNextToken)}</div>
     ` : ''}
     ${isTw
       ? `<div class="m-chat-box"><div class="m-chat-head"><span>● Twitch Chat</span><span id="w-chat-status" style="color:var(--ct-text-dim)">Connecting...</span></div><div class="m-chat-list" id="w-chat-list"></div></div>`
@@ -1334,6 +1371,7 @@ function renderWatch() {
     document.getElementById('w-desc-txt')?.classList.toggle('clamped', !s.descExpanded);
     e.currentTarget.textContent = s.descExpanded ? 'Show less' : 'Show more';
   });
+  if (!isTw && !s.commentsLoading && s.comments?.length) updateMobileCommentsDom(s.videoId);
   pane.querySelector('#w-save')?.addEventListener('click', () => {
     const idx = store.watchLater.findIndex((w) => w.videoId === s.videoId);
     if (idx >= 0) store.watchLater.splice(idx, 1);
