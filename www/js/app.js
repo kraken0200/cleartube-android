@@ -61,9 +61,60 @@ function loadStore() {
 }
 let store = loadStore();
 let backupTimer = null;
+let prefsTimer = null;
+let restoreAttempted = false;
 const BACKUP_FILE = 'cleartube-backup.json';
 
+function hasUserData(s = store) {
+  if (!s || typeof s !== 'object') return false;
+  return Boolean(
+    (s.subscriptions?.length || 0) > 0 ||
+    (s.twitchFollows?.length || 0) > 0 ||
+    (s.musicPlaylists?.length || 0) > 0 ||
+    (s.likedSongs?.length || 0) > 0 ||
+    (s.history?.length || 0) > 0 ||
+    (s.watchLater?.length || 0) > 0
+  );
+}
+
+async function tryAutoRestoreBackup() {
+  if (hasUserData(store)) {
+    restoreAttempted = true;
+    // Ensure native SharedPreferences has the current data mirrored immediately
+    const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+    if (plugin?.savePrefs) {
+      try { await plugin.savePrefs({ data: JSON.stringify({ app: 'cleartube-android', savedAt: new Date().toISOString(), data: store }) }); } catch {}
+    }
+    return;
+  }
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  if (!plugin?.loadBackup) { restoreAttempted = true; return; }
+  try {
+    const r = await plugin.loadBackup({ fileName: BACKUP_FILE });
+    if (r?.found && r?.data) {
+      const parsed = JSON.parse(r.data);
+      const incoming = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+      if (hasUserData(incoming)) {
+        store = { ...defaultStore, ...incoming };
+        localStorage.setItem(STORE_KEY, JSON.stringify(store));
+        applyTheme();
+        const parts = [];
+        if (store.subscriptions?.length) parts.push(`${store.subscriptions.length} subs`);
+        if (store.twitchFollows?.length) parts.push(`${store.twitchFollows.length} Twitch`);
+        if (store.musicPlaylists?.length) parts.push(`${store.musicPlaylists.length} playlists`);
+        if (store.history?.length) parts.push(`${store.history.length} history`);
+        toast(`Restored ${parts.join(', ') || 'your saved data'}!`);
+        if (state.tab === 'home') loadHome(state.homeCat || 'All');
+        else if (state.tab === 'settings') renderSettings();
+        else if (state.tab === 'subs') renderSubscriptions();
+      }
+    }
+  } catch {}
+  restoreAttempted = true;
+}
+
 async function writeBackupNow(manual = false) {
+  if (!manual && !hasUserData(store)) return false;
   const payload = JSON.stringify({ app: 'cleartube-android', savedAt: new Date().toISOString(), data: store }, null, 2);
   const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
   if (plugin?.saveBackup) {
@@ -94,7 +145,17 @@ async function deleteBackupNow(showToast = true) {
 
 const saveStore = () => {
   localStorage.setItem(STORE_KEY, JSON.stringify(store));
-  if (store.autoBackup !== false && window.Capacitor?.Plugins?.ClearTubeUpdater?.saveBackup) {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  // Layer 2: always mirror into Android native SharedPreferences (survives updates & WebView clears)
+  if (plugin?.savePrefs && (hasUserData(store) || restoreAttempted)) {
+    clearTimeout(prefsTimer);
+    prefsTimer = setTimeout(() => {
+      const payload = JSON.stringify({ app: 'cleartube-android', savedAt: new Date().toISOString(), data: store });
+      plugin.savePrefs({ data: payload }).catch(() => {});
+    }, 600);
+  }
+  // Layer 3: mirror into Downloads/ClearTube/ (NEVER overwrite existing backup with an empty store!)
+  if (store.autoBackup !== false && plugin?.saveBackup && hasUserData(store)) {
     clearTimeout(backupTimer);
     backupTimer = setTimeout(() => writeBackupNow(false), 2500);
   }
@@ -156,8 +217,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.2.0',
-  localVersionCode: 19,
+  localVersion: '2.2.1',
+  localVersionCode: 20,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -2288,7 +2349,9 @@ function init() {
   }
 
   loadLocalVersion();
-  loadHome('All');
+  tryAutoRestoreBackup().finally(() => {
+    loadHome('All');
+  });
   const runAutoSync = async () => {
     await syncAdblockRules();
     paintAdblockTopDot();

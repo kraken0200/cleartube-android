@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.net.Uri;
@@ -17,7 +18,9 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -146,12 +149,111 @@ public class ClearTubeUpdater extends Plugin {
         }).start();
     }
 
+    private static final String PREFS_NAME = "cleartube_tv_state_prefs";
+    private static final String PREFS_KEY = "store_json";
+
+    private String readAllUtf8(InputStream in) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+        return bos.toString(StandardCharsets.UTF_8.name());
+    }
+
+    @PluginMethod
+    public void savePrefs(PluginCall call) {
+        final String json = call.getString("data", "");
+        try {
+            SharedPreferences sp = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            sp.edit().putString(PREFS_KEY, json).apply();
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Prefs save failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void loadBackup(PluginCall call) {
+        final String fileName = call.getString("fileName", "cleartube-tv-backup.json");
+        try {
+            Context ctx = getContext();
+            SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String prefJson = sp.getString(PREFS_KEY, "");
+            if (prefJson != null && prefJson.trim().length() > 10) {
+                JSObject ret = new JSObject();
+                ret.put("found", true);
+                ret.put("source", "prefs");
+                ret.put("data", prefJson);
+                call.resolve(ret);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver cr = ctx.getContentResolver();
+                try (Cursor cur = cr.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Downloads._ID},
+                    MediaStore.Downloads.DISPLAY_NAME + "=?",
+                    new String[]{fileName},
+                    MediaStore.Downloads.DATE_MODIFIED + " DESC"
+                )) {
+                    if (cur != null && cur.moveToFirst()) {
+                        long id = cur.getLong(0);
+                        Uri uri = Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, String.valueOf(id));
+                        try (InputStream is = cr.openInputStream(uri)) {
+                            if (is != null) {
+                                String txt = readAllUtf8(is);
+                                if (txt.trim().length() > 10) {
+                                    JSObject ret = new JSObject();
+                                    ret.put("found", true);
+                                    ret.put("source", "downloads");
+                                    ret.put("data", txt);
+                                    call.resolve(ret);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            File[] candidates = new File[]{
+                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "ClearTube/" + fileName),
+                new File(ctx.getExternalFilesDir(null), "ClearTube/" + fileName)
+            };
+            for (File f : candidates) {
+                if (f != null && f.exists() && f.canRead() && f.length() > 10) {
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        String txt = readAllUtf8(fis);
+                        if (txt.trim().length() > 10) {
+                            JSObject ret = new JSObject();
+                            ret.put("found", true);
+                            ret.put("source", "file");
+                            ret.put("data", txt);
+                            call.resolve(ret);
+                            return;
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("found", false);
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("found", false);
+            ret.put("error", e.getMessage());
+            call.resolve(ret);
+        }
+    }
+
     @PluginMethod
     public void saveBackup(PluginCall call) {
         final String json = call.getString("data", "");
         final String fileName = call.getString("fileName", "cleartube-tv-backup.json");
         try {
             Context ctx = getContext();
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(PREFS_KEY, json).apply();
             byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentResolver cr = ctx.getContentResolver();
