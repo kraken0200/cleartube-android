@@ -97,7 +97,11 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
       return;
     }
 
-    if (e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack' || (e.key === 'Backspace' && !typing)) {
+    if (
+      e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack' ||
+      e.key === 'Back' || e.key === 'XF86Back' || e.keyCode === 4 || e.keyCode === 27 ||
+      (e.key === 'Backspace' && !typing)
+    ) {
       e.preventDefault();
       onBack?.();
       return;

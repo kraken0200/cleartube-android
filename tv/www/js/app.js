@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.0.1', localVersionCode: 19, latestVersion: '',
+  localVersion: '2.1.0', localVersionCode: 20, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1065,11 +1065,13 @@ function getSavedResumeTime(videoId) {
 function destroyWatchMedia() {
   clearTimeout(hudTimer);
   const v = document.getElementById('tv-video');
+  const sa = document.getElementById('tv-sync-audio');
   if (v && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
     saveWatchProgress(state.watchItem.videoId, v.currentTime, v.duration || state.watchItem.durationSec || 0);
   }
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
+  if (sa) { try { sa.pause(); sa.removeAttribute('src'); sa.load(); sa.remove(); } catch {} }
   if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 function closeWatch() {
@@ -1223,7 +1225,11 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
   try {
     state.watchItem = await twitchGetVod(vodIdOrUrl, fallback);
     state.watchQIdx = 0; state.adsStripped = 0; renderWatch();
-  } catch (e) { toast(e.message); closeWatch(); }
+  } catch (e) {
+    ov.innerHTML = `<div class="tv-player-area" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center"><div style="font-size:1.1rem;font-weight:700">Could not load this past stream</div><div style="color:var(--ct-text-muted);max-width:520px">${esc(e?.message || 'VOD unavailable')}</div><button type="button" class="chip primary tv-focusable" id="tvw-err-back">← Back</button></div>`;
+    const b = ov.querySelector('#tvw-err-back');
+    if (b) { b.onclick = closeWatch; setFocus(b, false); }
+  }
 }
 
 async function openTwitchStream(login) {
@@ -1336,7 +1342,7 @@ function renderWatch() {
             <div class="page-nav-bar" style="flex-wrap:wrap">
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-back">${ICONS.back}<span>Back</span></button>
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-home">${ICONS.home}<span>Home</span></button>
-              <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? (s.isVod ? 'VOD Ad-Free' : 'Ad-Free Active') : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span></span>
+              <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? (s.isVod ? 'VOD Ad-Free' : 'Ad-Free Active') : s.mode === 'embed' ? 'Privacy Embed' : `Ad-Free · ${esc(activeQ?.label || 'Direct')}`}</span></span>
               ${s.mode === 'embed' && !isTw ? `
                 <button type="button" class="page-nav-btn tv-focusable" id="tvw-info">${state.infoOpen ? 'Hide Info' : 'Info & Comments'}</button>
                 <button type="button" class="page-nav-btn tv-focusable" id="tvw-save">${store.watchLater.some((w) => w.videoId === s.videoId) ? 'Saved ✓' : 'Watch Later'}</button>
@@ -1445,10 +1451,35 @@ function renderWatch() {
   if (s.mode === 'embed' || !activeQ?.videoUrl) { setFocus(ov.querySelector('#tvw-back'), false); return; }
 
   const video = document.getElementById('tv-video');
+  let syncAudio = null;
+  if (activeQ.isAdaptive && activeQ.audioUrl) {
+    syncAudio = document.createElement('audio');
+    syncAudio.id = 'tv-sync-audio';
+    syncAudio.src = activeQ.audioUrl;
+    syncAudio.preload = 'auto';
+    syncAudio.style.display = 'none';
+    ov.querySelector('.tv-player-area')?.appendChild(syncAudio);
+    video.muted = true;
+    const alignAudio = (force = false) => {
+      if (!syncAudio) return;
+      if (force || Math.abs(syncAudio.currentTime - video.currentTime) > 0.28) {
+        try { syncAudio.currentTime = video.currentTime; } catch {}
+      }
+    };
+    video.addEventListener('play', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+    video.addEventListener('playing', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+    video.addEventListener('pause', () => syncAudio?.pause());
+    video.addEventListener('waiting', () => syncAudio?.pause());
+    video.addEventListener('ended', () => syncAudio?.pause());
+    video.addEventListener('seeked', () => { alignAudio(true); if (!video.paused) syncAudio?.play().catch(() => {}); });
+    video.addEventListener('ratechange', () => { if (syncAudio) syncAudio.playbackRate = video.playbackRate; });
+    video.addEventListener('timeupdate', () => { if (!video.paused) alignAudio(false); });
+  }
   if (activeQ.isHls && window.Hls?.isSupported()) {
+    // enableWorker: false keeps XHR/fetch on main thread so CapacitorHttp handles CORS cleanly on Google TV & Firestick!
     const cfg = store.ecoMode
-      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
-      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
+      ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
+      : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
     if (isTw && window.Hls.DefaultConfig?.loader) {
       const BaseLoader = window.Hls.DefaultConfig.loader;
       cfg.loader = class AdStripLoader extends BaseLoader {
@@ -1472,6 +1503,18 @@ function renderWatch() {
     }
     hls = new window.Hls(cfg); hls.loadSource(activeQ.videoUrl); hls.attachMedia(video);
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+    hls.on(window.Hls.Events.ERROR, (_ev, data) => {
+      if (!data?.fatal) return;
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        try { hls.startLoad(); } catch {}
+      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+        try { hls.recoverMediaError(); } catch {}
+      } else {
+        try { hls.destroy(); hls = null; } catch {}
+        video.src = activeQ.videoUrl;
+        video.play().catch(() => {});
+      }
+    });
   } else { video.src = activeQ.videoUrl; video.play().catch(() => {}); }
 
   const sync = () => {
@@ -1532,7 +1575,16 @@ function renderWatch() {
   ov.querySelector('#tvw-r30').onclick = () => seekD(-30);
   ov.querySelector('#tvw-r10').onclick = () => seekD(-10);
   ov.querySelector('#tvw-f10').onclick = () => seekD(10);
-  ov.querySelector('#tvw-mute').onclick = (e) => { video.muted = !video.muted; e.currentTarget.innerHTML = video.muted ? ICONS.mute : ICONS.vol; bumpHud(video); };
+  ov.querySelector('#tvw-mute').onclick = (e) => {
+    if (syncAudio) {
+      syncAudio.muted = !syncAudio.muted;
+      e.currentTarget.innerHTML = syncAudio.muted ? ICONS.mute : ICONS.vol;
+    } else {
+      video.muted = !video.muted;
+      e.currentTarget.innerHTML = video.muted ? ICONS.mute : ICONS.vol;
+    }
+    bumpHud(video);
+  };
   ov.querySelector('#tvw-live')?.addEventListener('click', () => {
     if (video.seekable?.length) { video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 1); video.play().catch(() => {}); }
     bumpHud(video);
@@ -1935,6 +1987,17 @@ function init() {
   };
   document.getElementById('tv-music-pill').onclick = () => { state.musicTab = 'now'; switchTab('music', true); renderMusic(); };
 
+  let lastBackAt = 0;
+  const handleTvBack = () => {
+    const now = Date.now();
+    if (now - lastBackAt < 180) return;
+    lastBackAt = now;
+    if (state.watchOpen) closeWatch();
+    else if (state.tabStack.length) switchTab(state.tabStack.pop(), true, false);
+    else if (state.tab !== 'home') switchTab('home', true);
+    else window.Capacitor?.Plugins?.App?.exitApp?.();
+  };
+
   installSpatialNav({
     isWatchOpen: () => state.watchOpen,
     onWatchArrow: (key) => {
@@ -1946,12 +2009,7 @@ function init() {
       }
       bumpHud(v); return false;
     },
-    onBack: () => {
-      if (state.watchOpen) closeWatch();
-      else if (state.tabStack.length) switchTab(state.tabStack.pop(), true, false);
-      else if (state.tab !== 'home') switchTab('home', true);
-      else window.Capacitor?.Plugins?.App?.exitApp?.();
-    },
+    onBack: handleTvBack,
     onMediaKey: (k) => {
       const v = document.getElementById('tv-video'), a = document.getElementById('tv-audio-el');
       if (state.watchOpen && v) {
@@ -1973,14 +2031,10 @@ function init() {
   });
 
   if (window.Capacitor?.Plugins?.App?.addListener) {
-    window.Capacitor.Plugins.App.addListener('backButton', () => {
-      if (state.watchOpen) closeWatch();
-      else if (state.tabStack.length) switchTab(state.tabStack.pop(), true, false);
-      else if (state.tab !== 'home') switchTab('home', true);
-      else window.Capacitor.Plugins.App.exitApp?.();
-    });
+    window.Capacitor.Plugins.App.addListener('backButton', handleTvBack);
   }
 
+  setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
   tryAutoRestoreBackup().finally(() => {
     renderSidebarSubs();

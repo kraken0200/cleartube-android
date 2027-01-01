@@ -217,8 +217,8 @@ const state = {
   watchSource: 'yt', // yt | twitch
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.2.2',
-  localVersionCode: 21,
+  localVersion: '2.3.0',
+  localVersionCode: 22,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -376,11 +376,13 @@ function getSavedResumeTime(videoId) {
 
 function destroyMedia() {
   const v = document.getElementById('w-video');
+  const sa = document.getElementById('w-sync-audio');
   if (v && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
     saveWatchProgress(state.watchItem.videoId, v.currentTime, v.duration || state.watchItem.durationSec || 0);
   }
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
+  if (sa) { try { sa.pause(); sa.removeAttribute('src'); sa.load(); sa.remove(); } catch {} }
   if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 
@@ -1544,7 +1546,7 @@ function renderWatch() {
     <div class="m-player-nav">
       <button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button>
       <button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button>
-      <span class="m-ad-pill" id="w-ad-pill">${isTw ? (s.isVod ? 'Twitch VOD Ad-Free' : 'Twitch Ad-Free') : s.mode === 'embed' ? 'Privacy Embed' : 'Ad-Free Direct'}</span>
+      <span class="m-ad-pill" id="w-ad-pill">${isTw ? (s.isVod ? 'Twitch VOD Ad-Free' : 'Twitch Ad-Free') : s.mode === 'embed' ? 'Privacy Embed' : `Ad-Free · ${esc(activeQ?.label || 'Direct')}`}</span>
     </div>
     <div class="m-player-box">
       ${s.mode === 'embed' ? `<iframe src="${esc(s.embedUrl)}" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>` : `
@@ -1649,10 +1651,35 @@ function renderWatch() {
 
   if (s.mode === 'embed' || !activeQ?.videoUrl) return;
   const video = document.getElementById('w-video');
+  let syncAudio = null;
+  if (activeQ.isAdaptive && activeQ.audioUrl) {
+    syncAudio = document.createElement('audio');
+    syncAudio.id = 'w-sync-audio';
+    syncAudio.src = activeQ.audioUrl;
+    syncAudio.preload = 'auto';
+    syncAudio.style.display = 'none';
+    pane.querySelector('.m-player-box')?.appendChild(syncAudio);
+    video.muted = true;
+    const alignAudio = (force = false) => {
+      if (!syncAudio) return;
+      if (force || Math.abs(syncAudio.currentTime - video.currentTime) > 0.28) {
+        try { syncAudio.currentTime = video.currentTime; } catch {}
+      }
+    };
+    video.addEventListener('play', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+    video.addEventListener('playing', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+    video.addEventListener('pause', () => syncAudio?.pause());
+    video.addEventListener('waiting', () => syncAudio?.pause());
+    video.addEventListener('ended', () => syncAudio?.pause());
+    video.addEventListener('seeked', () => { alignAudio(true); if (!video.paused) syncAudio?.play().catch(() => {}); });
+    video.addEventListener('ratechange', () => { if (syncAudio) syncAudio.playbackRate = video.playbackRate; });
+    video.addEventListener('timeupdate', () => { if (!video.paused) alignAudio(false); });
+  }
   if (activeQ.isHls && window.Hls?.isSupported()) {
+    // enableWorker: false keeps XHR/fetch on main thread so CapacitorHttp handles CORS cleanly on Android & iOS!
     const cfg = store.ecoMode
-      ? { enableWorker: true, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
-      : { enableWorker: true, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
+      ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
+      : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
     if (isTw && window.Hls.DefaultConfig?.loader) {
       const BaseLoader = window.Hls.DefaultConfig.loader;
       cfg.loader = class AdStripLoader extends BaseLoader {
@@ -1678,6 +1705,18 @@ function renderWatch() {
     hls.loadSource(activeQ.videoUrl);
     hls.attachMedia(video);
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+    hls.on(window.Hls.Events.ERROR, (_ev, data) => {
+      if (!data?.fatal) return;
+      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        try { hls.startLoad(); } catch {}
+      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+        try { hls.recoverMediaError(); } catch {}
+      } else {
+        try { hls.destroy(); hls = null; } catch {}
+        video.src = activeQ.videoUrl;
+        video.play().catch(() => {});
+      }
+    });
   } else {
     video.src = activeQ.videoUrl;
     video.play().catch(() => {});
@@ -1760,8 +1799,13 @@ function renderWatch() {
   pane.querySelector('#w-rew').onclick = () => seekDelta(-10);
   pane.querySelector('#w-fwd').onclick = () => seekDelta(10);
   pane.querySelector('#w-mute')?.addEventListener('click', (e) => {
-    video.muted = !video.muted;
-    e.currentTarget.innerHTML = video.muted ? M_ICONS.mute : M_ICONS.vol;
+    if (syncAudio) {
+      syncAudio.muted = !syncAudio.muted;
+      e.currentTarget.innerHTML = syncAudio.muted ? M_ICONS.mute : M_ICONS.vol;
+    } else {
+      video.muted = !video.muted;
+      e.currentTarget.innerHTML = video.muted ? M_ICONS.mute : M_ICONS.vol;
+    }
   });
   const flashSeek = (side) => {
     const el = document.getElementById(side === 'l' ? 'w-flash-l' : 'w-flash-r');
@@ -2348,6 +2392,7 @@ function init() {
     });
   }
 
+  setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
   tryAutoRestoreBackup().finally(() => {
     loadHome('All');

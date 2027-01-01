@@ -381,18 +381,32 @@ export async function fetchForYouFeed(store) {
 export async function ytGetStream(videoId) {
   // 1. Try YouTube InnerTube clients directly (keeps 100% custom ClearTube player overlay!)
   const clients = [
-    { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 35, hl: 'en', gl: 'US' },
-    { clientName: 'IOS', clientVersion: '20.10.4', deviceModel: 'iPhone16,2', hl: 'en', gl: 'US' },
-    { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', hl: 'en', gl: 'US' },
-    { clientName: 'WEB_EMBEDDED_PLAYER', clientVersion: '1.20250401.00.00', hl: 'en', gl: 'US' }
+    {
+      client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 35, hl: 'en', gl: 'US' },
+      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+      useThirdParty: false
+    },
+    {
+      client: { clientName: 'IOS', clientVersion: '20.10.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82', hl: 'en', gl: 'US' },
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      useThirdParty: false
+    },
+    {
+      client: { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', hl: 'en', gl: 'US' },
+      ua: 'Mozilla/5.0',
+      useThirdParty: true
+    }
   ];
-  for (const client of clients) {
+  for (const cfg of clients) {
     try {
+      const ctx = cfg.useThirdParty
+        ? { client: cfg.client, thirdParty: { embedUrl: 'https://www.youtube.com/' } }
+        : { client: cfg.client };
       const data = await httpJson('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'User-Agent': cfg.ua },
         body: JSON.stringify({
-          context: { client, thirdParty: { embedUrl: 'https://www.youtube.com/' } },
+          context: ctx,
           videoId,
           contentCheckOk: true,
           racyCheckOk: true
@@ -427,8 +441,42 @@ export async function ytGetStream(videoId) {
           isLive: Boolean(details.isLive),
           durationSec: Number(details.lengthSeconds) || 0,
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          qualities: muxed.map((f) => ({ label: f.qualityLabel || `${f.height || 360}p`, videoUrl: f.url, isHls: false }))
+          qualities: muxed.map((f) => ({ label: f.qualityLabel || `${f.height || 360}p`, height: Number(f.height) || 0, videoUrl: f.url, isHls: false }))
         };
+      }
+      // Adaptive MP4 (avc1 video + mp4a audio) — unlocks 1080p60/720p60/480p/360p directly inside ClearTube's custom overlay!
+      const adap = sd?.adaptiveFormats || [];
+      let vStreams = adap.filter((f) => f.url && /video\/mp4/i.test(f.mimeType || '') && /avc1/i.test(f.mimeType || ''));
+      if (!vStreams.length) vStreams = adap.filter((f) => f.url && /video\/mp4/i.test(f.mimeType || ''));
+      const aStreams = adap.filter((f) => f.url && /audio\/mp4/i.test(f.mimeType || ''))
+        .sort((a, b) => ((b.itag === 140 ? 1 : 0) - (a.itag === 140 ? 1 : 0)) || ((b.bitrate || 0) - (a.bitrate || 0)));
+      const bestAudio = aStreams[0] || adap.find((f) => f.url && /^audio\//i.test(f.mimeType || ''));
+      if (vStreams.length && bestAudio?.url) {
+        const seenQ = new Set();
+        const qualities = [];
+        vStreams
+          .sort((a, b) => ((b.height || 0) - (a.height || 0)) || ((b.fps || 0) - (a.fps || 0)) || ((b.bitrate || 0) - (a.bitrate || 0)))
+          .forEach((f) => {
+            const label = f.qualityLabel || `${f.height || 360}p`;
+            if (seenQ.has(label)) return;
+            seenQ.add(label);
+            qualities.push({ label, height: Number(f.height) || 0, videoUrl: f.url, audioUrl: bestAudio.url, isHls: false, isAdaptive: true });
+          });
+        if (qualities.length) {
+          return {
+            ok: true,
+            mode: 'adaptive',
+            videoId,
+            title: details.title || 'YouTube Video',
+            channel: details.author || 'YouTube',
+            channelId: details.channelId || '',
+            isLive: Boolean(details.isLive),
+            durationSec: Number(details.lengthSeconds) || 0,
+            thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            audioUrl: bestAudio.url,
+            qualities
+          };
+        }
       }
     } catch {}
   }
