@@ -54,12 +54,49 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -o pipefail
           chmod +x gradlew
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$PWD/release.jks"
+            if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$PWD/release.jks" 2>/dev/null; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 secret could not be decoded as valid base64. Re-copy the full single-line base64 output of cleartube-release.jks."
+              exit 1
+            fi
+            KS_SIZE=$(wc -c < "$PWD/release.jks")
+            if [ "$KS_SIZE" -lt 100 ]; then
+              echo "::error::Decoded release.jks is too small ($KS_SIZE bytes). ANDROID_KEYSTORE_BASE64 appears truncated or empty."
+              exit 1
+            fi
+            if [ -z "$KEYSTORE_PASSWORD" ]; then
+              echo "::error::KEYSTORE_PASSWORD secret is empty."
+              exit 1
+            fi
+            if [ -z "$KEY_ALIAS" ]; then
+              echo "::error::KEY_ALIAS secret is empty (expected e.g. cleartube)."
+              exit 1
+            fi
+            KEY_ALIAS_CLEAN="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            export KEY_ALIAS="$KEY_ALIAS_CLEAN"
+            if [ -z "$KEY_PASSWORD" ]; then
+              echo "::warning::KEY_PASSWORD secret is empty — falling back to KEYSTORE_PASSWORD."
+              export KEY_PASSWORD="$KEYSTORE_PASSWORD"
+            fi
+            if ! keytool -list -keystore "$PWD/release.jks" -storepass "$KEYSTORE_PASSWORD" > /dev/null 2>&1; then
+              echo "::error::Keystore verification failed: KEYSTORE_PASSWORD does not match ANDROID_KEYSTORE_BASE64 (or the keystore is corrupted)."
+              exit 1
+            fi
+            if ! keytool -list -keystore "$PWD/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+              echo "::error::Keystore verification failed: KEY_ALIAS was not found inside the keystore."
+              exit 1
+            fi
             export ANDROID_KEYSTORE_PATH="$PWD/release.jks"
             echo "Signing with permanent release keystore!"
-            ./gradlew assembleRelease --no-daemon
+            if ! ./gradlew assembleRelease --no-daemon > "$PWD/gradle.log" 2>&1; then
+              cat "$PWD/gradle.log"
+              ERR_SUMMARY="$(grep -E "Task .* FAILED|error:|Caused by:|What went wrong:|Keystore|Failed to read key|Cannot recover key|Password verification failed" "$PWD/gradle.log" | tail -n 10 | tr '\n' ' ' | cut -c1-900 || true)"
+              echo "::error::Gradle assembleRelease failed: ${ERR_SUMMARY:-see build logs}"
+              exit 1
+            fi
+            cat "$PWD/gradle.log"
             cp app/build/outputs/apk/release/app-release.apk ../ClearTube-Android.apk
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — building debug APK (random key per build)."
@@ -70,7 +107,7 @@ jobs:
 
       - name: Cleanup temp keystore
         if: always()
-        run: rm -f android/release.jks
+        run: rm -f android/release.jks android/gradle.log
 
       - name: Upload Phone APK Artifact
         uses: actions/upload-artifact@v4
@@ -124,12 +161,49 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -o pipefail
           chmod +x gradlew
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$PWD/release.jks"
+            if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$PWD/release.jks" 2>/dev/null; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 secret could not be decoded as valid base64. Re-copy the full single-line base64 output of cleartube-release.jks."
+              exit 1
+            fi
+            KS_SIZE=$(wc -c < "$PWD/release.jks")
+            if [ "$KS_SIZE" -lt 100 ]; then
+              echo "::error::Decoded release.jks is too small ($KS_SIZE bytes). ANDROID_KEYSTORE_BASE64 appears truncated or empty."
+              exit 1
+            fi
+            if [ -z "$KEYSTORE_PASSWORD" ]; then
+              echo "::error::KEYSTORE_PASSWORD secret is empty."
+              exit 1
+            fi
+            if [ -z "$KEY_ALIAS" ]; then
+              echo "::error::KEY_ALIAS secret is empty (expected e.g. cleartube)."
+              exit 1
+            fi
+            KEY_ALIAS_CLEAN="$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            export KEY_ALIAS="$KEY_ALIAS_CLEAN"
+            if [ -z "$KEY_PASSWORD" ]; then
+              echo "::warning::KEY_PASSWORD secret is empty — falling back to KEYSTORE_PASSWORD."
+              export KEY_PASSWORD="$KEYSTORE_PASSWORD"
+            fi
+            if ! keytool -list -keystore "$PWD/release.jks" -storepass "$KEYSTORE_PASSWORD" > /dev/null 2>&1; then
+              echo "::error::Keystore verification failed: KEYSTORE_PASSWORD does not match ANDROID_KEYSTORE_BASE64 (or the keystore is corrupted)."
+              exit 1
+            fi
+            if ! keytool -list -keystore "$PWD/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+              echo "::error::Keystore verification failed: KEY_ALIAS was not found inside the keystore."
+              exit 1
+            fi
             export ANDROID_KEYSTORE_PATH="$PWD/release.jks"
             echo "Signing TV APKs with permanent release keystore!"
-            ./gradlew assembleRelease --no-daemon
+            if ! ./gradlew assembleRelease --no-daemon > "$PWD/gradle.log" 2>&1; then
+              cat "$PWD/gradle.log"
+              ERR_SUMMARY="$(grep -E "Task .* FAILED|error:|Caused by:|What went wrong:|Keystore|Failed to read key|Cannot recover key|Password verification failed" "$PWD/gradle.log" | tail -n 10 | tr '\n' ' ' | cut -c1-900 || true)"
+              echo "::error::Gradle assembleRelease failed: ${ERR_SUMMARY:-see build logs}"
+              exit 1
+            fi
+            cat "$PWD/gradle.log"
             cp app/build/outputs/apk/release/app-release.apk ../../ClearTube-GoogleTV.apk
             cp app/build/outputs/apk/release/app-release.apk ../../ClearTube-Firestick.apk
           else
@@ -142,7 +216,7 @@ jobs:
 
       - name: Cleanup temp keystore
         if: always()
-        run: rm -f tv/android/release.jks
+        run: rm -f tv/android/release.jks tv/android/gradle.log
 
       - name: Upload Google TV APK Artifact
         uses: actions/upload-artifact@v4
