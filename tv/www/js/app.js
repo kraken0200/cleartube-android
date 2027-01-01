@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.1.0', localVersionCode: 20, latestVersion: '',
+  localVersion: '2.1.1', localVersionCode: 21, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -311,32 +311,11 @@ function toggleSub(ch) {
 }
 
 function renderSidebarSubs() {
-  const wrap = document.getElementById('sb-subs-wrap');
-  const list = document.getElementById('sb-subs-list');
-  if (!wrap || !list) return;
-  const subs = store.subscriptions || [];
-  wrap.style.display = subs.length ? 'flex' : 'none';
-  list.innerHTML = subs.slice(0, 15).map((s) => `
-    <button type="button" class="sb-tw-item tv-focusable" data-sbch="${esc(s.channelId)}">
-      ${avHtml(s.avatar, s.name, false)}
-      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.name)}</span>
-    </button>`).join('');
-  hideBrokenImgs(list);
-  list.querySelectorAll('[data-sbch]').forEach((b) => b.onclick = () => openChannelPage(b.dataset.sbch, 'videos'));
+  // YouTube subscriptions live exclusively in their own dedicated Subscriptions tab on TV.
 }
 
 function renderSidebarTwitch() {
-  const wrap = document.getElementById('sb-tw-wrap');
-  const list = document.getElementById('sb-tw-list');
-  if (!wrap || !list) return;
-  wrap.style.display = store.twitchFollows.length ? 'flex' : 'none';
-  list.innerHTML = store.twitchFollows.slice(0, 20).map((f) => `
-    <button type="button" class="sb-tw-item tv-focusable" data-sbtw="${esc(f.login)}">
-      ${avHtml(f.avatar, f.displayName, true)}
-      <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f.displayName)}</span>
-    </button>`).join('');
-  hideBrokenImgs(list);
-  list.querySelectorAll('[data-sbtw]').forEach((b) => b.onclick = () => openTwitchStream(b.dataset.sbtw));
+  // Followed Twitch channels live exclusively inside the Twitch -> Following tab on TV.
 }
 
 function switchTab(tab, focusContent = false, push = true) {
