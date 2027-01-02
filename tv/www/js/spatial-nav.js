@@ -140,7 +140,18 @@ export function setFocus(el, scroll = true) {
     try { el.focus({ preventScroll: true }); } catch {}
   }
   if (scroll) {
-    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' }); } catch {}
+    try {
+      const stageScroll = document.getElementById('tv-stage-scroll');
+      if (stageScroll && stageScroll.contains(el)) {
+        const sr = stageScroll.getBoundingClientRect();
+        const er = el.getBoundingClientRect();
+        const distFromTop = er.top - sr.top + stageScroll.scrollTop;
+        if (distFromTop < 180) stageScroll.scrollTop = 0;
+        else el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+      } else {
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+      }
+    } catch {}
   }
   return true;
 }
@@ -167,16 +178,18 @@ export function moveFocus(dir) {
   const cx = r.left + r.width / 2;
   const cy = r.top + r.height / 2;
   const inSidebar = Boolean(active.closest?.('.sidebar'));
+  const inStage = Boolean(active.closest?.('#tv-stage'));
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 720;
 
-  const pickBest = (strictOverlap, preferMainFromSidebar) => {
+  const pickBest = (strictOverlap, preferMainFromSidebar, stayInStage = false) => {
     let best = null;
     let bestScore = Infinity;
 
     for (const cand of list) {
       if (cand === active) continue;
       if (preferMainFromSidebar && !cand.closest?.('#tv-stage')) continue;
+      if (stayInStage && !cand.closest?.('#tv-stage')) continue;
       const cr = cand.getBoundingClientRect();
       // When jumping horizontally out of sidebar, skip items scrolled completely off-screen
       if (preferMainFromSidebar && (cr.bottom < 0 || cr.top > vh)) continue;
@@ -235,9 +248,14 @@ export function moveFocus(dir) {
   if (inSidebar && dir === 'right') {
     best = pickBest(true, true) || pickBest(false, true);
   }
-  // 2. Prefer strictly row/column-aligned neighbor first (silky smooth across uneven button rows & grids)
+  // 2. When moving Up/Down inside a scrollable page, stay inside the page first so
+  //    pressing Up never skips over scrolled-off tabs/Follow/Following buttons to the fixed titlebar!
+  if (!best && inStage && (dir === 'up' || dir === 'down')) {
+    best = pickBest(true, false, true) || pickBest(false, false, true);
+  }
+  // 3. Prefer strictly row/column-aligned neighbor first (silky smooth across uneven button rows & grids)
   if (!best) best = pickBest(true, false);
-  // 3. Otherwise fall back to the nearest candidate in that direction (no dead-ends!)
+  // 4. Otherwise fall back to the nearest candidate in that direction (no dead-ends!)
   if (!best) best = pickBest(false, false);
 
   if (best) return setFocus(best, true);

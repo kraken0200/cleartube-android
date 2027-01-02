@@ -217,7 +217,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.11', localVersionCode: 40, latestVersion: '',
+  localVersion: '2.3.12', localVersionCode: 41, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -1116,12 +1116,8 @@ function twCardHtml(s) {
           </div>
         </div>
       </button>
-      <div class="tw-card-foot" style="padding:0 10px">
-        ${s.game ? `<span class="tw-game-pill">${esc(s.game)}</span>` : (!live ? `<span class="tw-game-pill" style="background:var(--ct-surface-2);color:var(--ct-text-dim)">Offline · VODs</span>` : '<span></span>')}
-        <div style="display:flex;gap:5px">
-          <button type="button" class="tw-mini-follow tv-focusable" data-tw-prof="${esc(s.login)}" style="background:var(--ct-surface);border-color:var(--ct-border);color:var(--ct-text-muted)">Profile</button>
-          <button type="button" class="tw-mini-follow tv-focusable ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
-        </div>
+      <div class="tw-card-foot" style="padding:0 10px;justify-content:flex-end">
+        <button type="button" class="tw-mini-follow tv-focusable" data-tw-prof="${esc(s.login)}" style="background:var(--ct-surface);border-color:var(--ct-border);color:var(--ct-text-muted)">Profile</button>
       </div>
     </div>`;
 }
@@ -2883,9 +2879,11 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.11',
+  version: '2.3.12',
   headline: "What's New in ClearTube TV",
   added: [
+    'Fixed scrolling back up on Twitch pages & profiles (D-pad Up stays inside the page so Following / Back / Follow are always reachable)',
+    'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
     'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
     'Fixed Cloud Sync — playlists, songs, subs & history now merge safely across Tablet, Phone, iOS, TV & PC without overwriting',
     'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',

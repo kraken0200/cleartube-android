@@ -277,8 +277,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.12',
-  localVersionCode: 40,
+  localVersion: '2.6.13',
+  localVersionCode: 41,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -1298,10 +1298,8 @@ function twCardHtml(s) {
         <div style="min-width:0;flex:1">
           <h3 class="m-card-title">${esc(live ? s.title : s.displayName)}</h3>
           <div class="m-card-meta"><button type="button" class="m-ch-link" data-tw-prof="${esc(s.login)}">${esc(live ? s.displayName : `@${s.login}`)}</button> · ${esc(s.viewersText || (live ? 'LIVE' : 'Offline'))}</div>
-          <div style="display:flex;align-items:center;gap:6px;margin-top:5px;flex-wrap:wrap">
-            ${s.game ? `<span class="m-game-tag" style="margin-top:0">${esc(s.game)}</span>` : (!live ? `<span class="m-game-tag" style="margin-top:0;background:var(--ct-surface-2);color:var(--ct-text-dim)">Offline · View VODs</span>` : '')}
+          <div style="display:flex;align-items:center;gap:6px;margin-top:5px">
             <button type="button" class="m-mini-follow" data-tw-prof="${esc(s.login)}" style="border-color:var(--ct-border);color:var(--ct-text-muted);background:var(--ct-surface-2)">Profile</button>
-            <button type="button" class="m-mini-follow ${followed ? 'followed' : ''}" data-tw-f="${esc(s.login)}" data-tw-fn="${esc(s.displayName)}" data-tw-fa="${esc(s.avatar || '')}">${followed ? 'Following ✓' : '+ Follow'}</button>
           </div>
         </div>
       </div>
@@ -3368,9 +3366,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.12',
+  version: '2.6.13',
   headline: "What's New in ClearTube",
   added: [
+    'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
     'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
     'Offline Video Downloads — tap Download on any video to save it and watch anytime in Library with zero internet',
     'Fixed Cloud Sync — playlists, songs, subs & history now merge safely across Tablet, Phone, iOS, TV & PC without overwriting',
