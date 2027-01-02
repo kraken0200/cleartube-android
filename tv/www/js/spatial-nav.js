@@ -20,6 +20,8 @@ function isTextInput(el) {
 }
 
 function getScopeRoot() {
+  const wn = document.getElementById('tv-whatsnew-modal');
+  if (wn && wn.classList.contains('open')) return wn;
   const kbd = document.getElementById('tv-kbd-modal');
   if (kbd && kbd.classList.contains('open')) return kbd;
   const watch = document.getElementById('tv-watch-overlay');

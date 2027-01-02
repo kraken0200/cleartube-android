@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.1', localVersionCode: 30, latestVersion: '',
+  localVersion: '2.3.2', localVersionCode: 31, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
@@ -2145,6 +2145,7 @@ function renderSettings() {
       ${state.updatePct >= 0 ? `<div class="tv-upd-bar"><div id="tvl-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
       <div class="chips-row" style="margin-bottom:0">
         <button type="button" class="chip tv-focusable" id="tvl-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
+        <button type="button" class="chip tv-focusable" id="tvl-whats-new">What's New</button>
         ${state.updateInfo ? `<button type="button" class="chip primary tv-focusable" id="tvl-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
       </div>
     </div>
@@ -2267,6 +2268,7 @@ function renderSettings() {
   });
   pane.querySelector('#tvs-shuffle-go')?.addEventListener('click', () => { switchTab('home', true); loadHome('All'); });
   pane.querySelector('#tvl-check-upd')?.addEventListener('click', () => checkForUpdate(false));
+  pane.querySelector('#tvl-whats-new')?.addEventListener('click', () => showTvWhatsNew(true));
   pane.querySelector('#tvl-install-upd')?.addEventListener('click', installAvailableUpdate);
   pane.querySelector('#tvl-adblock').onclick = async () => {
     const r = await syncAdblockRules();
@@ -2381,6 +2383,8 @@ function init() {
     const now = Date.now();
     if (now - lastBackAt < 180) return;
     lastBackAt = now;
+    const wn = document.getElementById('tv-whatsnew-modal');
+    if (wn && wn.classList.contains('open')) { wn.querySelector('#tv-wn-close')?.click(); return; }
     const kbd = document.getElementById('tv-kbd-modal');
     if (kbd && kbd.classList.contains('open')) { closeTvKeyboard(true); return; }
     if (state.watchOpen) { closeWatch(); return; }
@@ -2490,6 +2494,7 @@ function init() {
 
   setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
+  setTimeout(() => showTvWhatsNew(false), 1650);
   tryAutoRestoreBackup().finally(() => {
     renderSidebarSubs();
     renderSidebarTwitch();
@@ -2502,6 +2507,66 @@ function init() {
   };
   setTimeout(() => { checkForUpdate(true); runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
+}
+
+const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
+const TV_WHATS_NEW = {
+  version: '2.3.2',
+  headline: "What's New in ClearTube TV",
+  added: [
+    'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across TV, Phone & iOS',
+    'Smooth D-pad timeline slider — press Up from Pause, hold Left/Right to glide to 50%, and press OK to jump',
+    'Built-in D-pad Keys keyboard on YouTube, Music, Twitch & Account inputs',
+    'Twitch old streams (VODs) ad-free + profile search for offline creators',
+    'Smooth launch intro animation & What\'s New update screen',
+    '2-press Clear Watch History button in Library and Settings'
+  ],
+  fixed: [
+    'Hardware Back button steps back one screen and asks to press Back again on Home before exiting',
+    'YouTube "More on YouTube" & top link popups shielded inside our custom overlay player',
+    'Removed cluttering + Sub button from YouTube cards & upgraded D-pad remote movement',
+    'Live Twitch Following channels sorted first — press OK straight into the stream',
+    'Fixed Firestick search keyboard & triple-layer data persistence across updates'
+  ]
+};
+
+function showTvWhatsNew(force = false) {
+  const ver = state.localVersion || TV_WHATS_NEW.version;
+  if (!force && localStorage.getItem(TV_SEEN_VER_KEY) === ver) return;
+  const modal = document.getElementById('tv-whatsnew-modal');
+  if (!modal) return;
+  const prev = getFocused();
+  modal.innerHTML = `
+    <div class="tv-modal" style="max-width:600px;background:var(--ct-surface);border:1.5px solid var(--ct-border-strong);padding:24px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+        <div>
+          <div class="hero-eyebrow" style="margin-bottom:2px">Updated to v${esc(ver)}</div>
+          <h2 style="margin:0;font-size:1.45rem">${esc(TV_WHATS_NEW.headline)}</h2>
+        </div>
+        <span class="tv-upd-badge ok">v${esc(ver)}</span>
+      </div>
+      <div style="font-size:0.82rem;font-weight:800;color:var(--ct-accent);margin:12px 0 6px;text-transform:uppercase;letter-spacing:0.04em">New</div>
+      <ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:0.9rem;line-height:1.38;color:var(--ct-text-muted)">
+        ${TV_WHATS_NEW.added.map((x) => `<li>${esc(x)}</li>`).join('')}
+      </ul>
+      <div style="font-size:0.82rem;font-weight:800;color:#4ade80;margin:14px 0 6px;text-transform:uppercase;letter-spacing:0.04em">Fixed &amp; Improved</div>
+      <ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:0.9rem;line-height:1.38;color:var(--ct-text-muted)">
+        ${TV_WHATS_NEW.fixed.map((x) => `<li>${esc(x)}</li>`).join('')}
+      </ul>
+      <button type="button" class="chip primary tv-focusable" id="tv-wn-close" style="width:100%;justify-content:center;height:46px;margin-top:18px;font-size:1rem">Got It — Start Watching</button>
+    </div>`;
+  const close = () => {
+    localStorage.setItem(TV_SEEN_VER_KEY, ver);
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    modal.innerHTML = '';
+    if (prev) setTimeout(() => setFocus(prev, false), 40);
+  };
+  const btn = modal.querySelector('#tv-wn-close');
+  btn.onclick = close;
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  setTimeout(() => setFocus(btn, false), 50);
 }
 
 function paintTvAdblockPill() {

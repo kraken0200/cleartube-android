@@ -254,8 +254,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.1',
-  localVersionCode: 29,
+  localVersion: '2.6.2',
+  localVersionCode: 30,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -2545,6 +2545,7 @@ function renderSettings() {
       ${state.updatePct >= 0 ? `<div class="m-upd-bar"><div id="lib-upd-fill" style="width:${state.updatePct}%"></div></div>` : ''}
       <div class="m-upd-actions">
         <button type="button" class="m-pill-btn" id="lib-check-upd" ${state.updateChecking ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
+        <button type="button" class="m-pill-btn" id="lib-whats-new">What's New</button>
         ${state.updateInfo ? `<button type="button" class="m-pill-btn primary" id="lib-install-upd">${state.updatePct >= 0 && state.updatePct < 100 ? `Downloading... ${state.updatePct}%` : `⬇ Download & Install v${esc(state.updateInfo.version)}`}</button>` : ''}
       </div>
     </div>
@@ -2672,6 +2673,7 @@ function renderSettings() {
   });
   pane.querySelector('#set-shuffle-go')?.addEventListener('click', () => { switchTab('home'); loadHome('All'); });
   pane.querySelector('#lib-check-upd')?.addEventListener('click', () => checkForUpdate(false));
+  pane.querySelector('#lib-whats-new')?.addEventListener('click', () => showWhatsNew(true));
   pane.querySelector('#lib-install-upd')?.addEventListener('click', installAvailableUpdate);
   pane.querySelector('#lib-adblock-sync')?.addEventListener('click', async () => {
     const r = await syncAdblockRules();
@@ -2872,6 +2874,7 @@ function init() {
 
   setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
+  setTimeout(() => showWhatsNew(false), 1650);
   tryAutoRestoreBackup().finally(() => {
     loadHome('All');
   });
@@ -2882,6 +2885,61 @@ function init() {
   };
   setTimeout(() => { checkForUpdate(true); runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
+}
+
+const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
+const WHATS_NEW = {
+  version: '2.6.2',
+  headline: "What's New in ClearTube",
+  added: [
+    'ClearTube Account & Cloud Sync — sign up once and sync subs, Twitch follows, playlists, history, resume points & settings across Android, iOS & TV',
+    'Floating Mini-Player — keep videos playing when going back to Home; swipe left, right, or down to close',
+    'Continuous Play (Autoplay) — automatically plays the next video (toggleable in player & Settings)',
+    'Twitch old streams (VODs) ad-free + profile search for offline creators',
+    'Smooth lightweight launch intro animation & What\'s New update screen',
+    '2-tap Clear Watch History button in both Library and Settings'
+  ],
+  fixed: [
+    'YouTube "More on YouTube" & top link popups shielded inside our custom overlay player',
+    'Live Twitch Following channels sorted first — tap right onto the stream without opening their profile',
+    'Triple-layer persistence so updates never wipe your subscriptions or history',
+    'iOS full-screen edge-to-edge layout + single-row 7-tab navigation + 120Hz ProMotion'
+  ]
+};
+
+function showWhatsNew(force = false) {
+  const ver = state.localVersion || WHATS_NEW.version;
+  if (!force && localStorage.getItem(SEEN_VER_KEY) === ver) return;
+  const modal = document.getElementById('m-whatsnew-modal');
+  if (!modal) return;
+  modal.innerHTML = `
+    <div class="m-modal" style="background:var(--ct-surface);border:1px solid var(--ct-border);padding:18px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+        <div>
+          <div class="m-hero-eyebrow" style="margin-bottom:2px">Updated to v${esc(ver)}</div>
+          <h2 style="margin:0;font-size:1.15rem">${esc(WHATS_NEW.headline)}</h2>
+        </div>
+        <span class="m-upd-badge ok">v${esc(ver)}</span>
+      </div>
+      <div style="font-size:0.78rem;font-weight:800;color:var(--ct-accent);margin:10px 0 4px;text-transform:uppercase;letter-spacing:0.04em">New</div>
+      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:0.82rem;line-height:1.38;color:var(--ct-text-muted)">
+        ${WHATS_NEW.added.map((x) => `<li>${esc(x)}</li>`).join('')}
+      </ul>
+      <div style="font-size:0.78rem;font-weight:800;color:#4ade80;margin:12px 0 4px;text-transform:uppercase;letter-spacing:0.04em">Fixed &amp; Improved</div>
+      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:0.82rem;line-height:1.38;color:var(--ct-text-muted)">
+        ${WHATS_NEW.fixed.map((x) => `<li>${esc(x)}</li>`).join('')}
+      </ul>
+      <button type="button" class="m-pill-btn primary" id="m-wn-close" style="width:100%;justify-content:center;height:38px;margin-top:16px;font-size:0.88rem">Got It — Start Watching</button>
+    </div>`;
+  const close = () => {
+    localStorage.setItem(SEEN_VER_KEY, ver);
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+  };
+  modal.querySelector('#m-wn-close').onclick = close;
+  modal.onclick = (e) => { if (e.target === modal) close(); };
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
 }
 
 function paintAdblockTopDot() {
