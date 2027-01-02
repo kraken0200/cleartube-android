@@ -768,6 +768,28 @@ html, body {
 .m-center-play svg { width: 26px; height: 26px; }
 .m-center-play.hidden { opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scale(0.9); }
 .m-center-play:active { transform: translate(-50%, -50%) scale(0.94); }
+.m-buf-ov {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.52);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.m-buf-ov.show { opacity: 1; }
+.m-buf-ov .m-spinner { margin: 0; width: 34px; height: 34px; border-width: 3px; }
+.m-player-box.is-buffering .m-center-play { opacity: 0 !important; pointer-events: none !important; }
+#pane-watch.m-mini-mode .m-buf-ov span { display: none; }
+#pane-watch.m-mini-mode .m-buf-ov .m-spinner { width: 22px; height: 22px; border-width: 2.5px; }
 .m-seek-flash {
   position: absolute;
   top: 50%;

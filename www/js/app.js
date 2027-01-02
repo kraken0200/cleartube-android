@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.22',
-  localVersionCode: 50,
+  localVersion: '2.6.23',
+  localVersionCode: 51,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -2718,7 +2718,8 @@ function renderWatch() {
         ${isJsApi
           ? `<iframe id="w-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe><div class="m-jsapi-mask" id="w-jsapi-mask"></div><div class="m-jsapi-top-strip show" id="w-jsapi-top"></div>`
           : `<video id="w-video" poster="${esc(s.thumbnail)}" playsinline webkit-playsinline preload="auto" autoplay></video>`}
-        <button type="button" class="m-center-play" id="w-center-play" aria-label="Play or Pause">${M_ICONS.pause}</button>
+        <div class="m-buf-ov show" id="w-buf-ov"><div class="m-spinner"></div><span>${isTw ? (s.isVod ? 'Loading past stream...' : 'Loading stream...') : 'Loading video...'}</span></div>
+        <button type="button" class="m-center-play hidden" id="w-center-play" aria-label="Play or Pause">${M_ICONS.pause}</button>
         <div class="m-seek-flash left" id="w-flash-l">« 10s</div>
         <div class="m-seek-flash right" id="w-flash-r">10s »</div>
         <div class="m-player-controls">
@@ -2923,16 +2924,38 @@ function renderWatch() {
   const ctrlEl = pane.querySelector('.m-player-controls');
   const centerEl = pane.querySelector('#w-center-play');
   const boxEl = pane.querySelector('.m-player-box');
+  const bufEl = pane.querySelector('#w-buf-ov');
+  let buffering = true;
+  const setBuf = (on, label = '') => {
+    buffering = Boolean(on);
+    bufEl?.classList.toggle('show', buffering);
+    boxEl?.classList.toggle('is-buffering', buffering);
+    if (buffering && label && bufEl) {
+      const sp = bufEl.querySelector('span');
+      if (sp) sp.textContent = label;
+    }
+    if (buffering) {
+      centerEl?.classList.add('hidden');
+    } else if (!paused && !ctrlEl?.classList.contains('hidden')) {
+      centerEl?.classList.remove('hidden');
+    } else if (paused) {
+      centerEl?.classList.remove('hidden');
+    }
+    const pb = document.getElementById('w-play');
+    if (pb) pb.innerHTML = buffering ? M_ICONS.pause : (paused ? M_ICONS.play : M_ICONS.pause);
+    if (pb) pb.style.opacity = buffering ? '0.5' : '';
+  };
   const bumpCtrls = () => {
     if (!ctrlEl) return;
     ctrlEl.classList.remove('hidden');
-    centerEl?.classList.remove('hidden');
+    if (!buffering) centerEl?.classList.remove('hidden');
     clearTimeout(ctrlHideTimer);
     if (!paused) ctrlHideTimer = setTimeout(() => {
       ctrlEl.classList.add('hidden');
       centerEl?.classList.add('hidden');
     }, 3500);
   };
+  setBuf(true);
   const sync = () => {
     const pb = document.getElementById('w-play');
     if (pb) pb.innerHTML = paused ? M_ICONS.play : M_ICONS.pause;
@@ -3035,6 +3058,11 @@ function renderWatch() {
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
+          if (msg.info.playerState === 3 || msg.info.playerState === -1) {
+            setBuf(true, 'Buffering...');
+          } else if (msg.info.playerState === 1 || msg.info.playerState === 2 || msg.info.playerState === 0) {
+            setBuf(false);
+          }
           if (msg.info.playerState === 1) {
             if (!subsClearedOnce) {
               subsClearedOnce = true;
@@ -3223,8 +3251,10 @@ function renderWatch() {
       if (!isTw) { fallbackMobileJsApi(video.currentTime); return; }
       if (hls) return; // hls.js handles its own fatal fallback
       if (!triedHls && activeQ.isHls && window.Hls?.isSupported()) {
+        setBuf(true, 'Retrying stream...');
         startHlsJs();
       } else if (!tryLowerVodQuality()) {
+        setBuf(false);
         const p = document.getElementById('w-ad-pill');
         if (p) p.textContent = 'Playback Error';
         toast('Could not play this Twitch video — try another quality.');
@@ -3249,23 +3279,31 @@ function renderWatch() {
       video.addEventListener('loadedmetadata', applyResume);
       video.addEventListener('canplay', applyResume, { once: true });
     }
+    video.addEventListener('loadstart', () => setBuf(true, isTw && s.isVod ? 'Loading past stream...' : 'Loading stream...'));
+    video.addEventListener('waiting', () => setBuf(true, 'Buffering...'));
+    video.addEventListener('stalled', () => { if (!video.paused && !video.ended) setBuf(true, 'Buffering...'); });
+    video.addEventListener('seeking', () => setBuf(true, 'Seeking...'));
+    video.addEventListener('playing', () => { paused = false; setBuf(false); sync(); bumpCtrls(); });
+    video.addEventListener('seeked', () => { if (!video.paused || video.readyState >= 3) setBuf(false); });
     video.addEventListener('timeupdate', () => {
       curTime = video.currentTime;
       totalDur = video.duration || s.durationSec || totalDur;
       paused = video.paused;
+      if (buffering && !video.paused && video.readyState >= 3 && curTime > 0) setBuf(false);
       sync();
       if (progKey && directResumed && Date.now() - lastSavedAt > 4000 && curTime > 3) {
         lastSavedAt = Date.now();
         saveWatchProgress(progKey, curTime, totalDur);
       }
     });
-    video.addEventListener('play', () => { paused = false; sync(); bumpCtrls(); });
+    video.addEventListener('play', () => { paused = false; if (video.readyState < 3) setBuf(true, 'Buffering...'); sync(); bumpCtrls(); });
     video.addEventListener('pause', () => {
-      paused = true; sync();
+      paused = true; setBuf(false); sync();
       clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); centerEl?.classList.remove('hidden');
       if (progKey && directResumed && video.currentTime > 3) saveWatchProgress(progKey, video.currentTime, video.duration || s.durationSec || 0);
     });
     video.addEventListener('ended', () => {
+      setBuf(false);
       if (progKey && store.watchProgress?.[progKey]) { delete store.watchProgress[progKey]; saveStore(); }
       if (!isTw && !s.isLive) setTimeout(() => playNextVideo(), 450);
     });
@@ -4097,9 +4135,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.22',
+  version: '2.6.23',
   headline: "What's New in ClearTube",
   added: [
+    'Loading spinner overlay on Twitch VODs, Twitch Live, and YouTube videos — shows Loading/Buffering instead of Play/Pause until playback actually begins',
     'Real vertical YouTube Shorts feed — swipe up/down to scroll Shorts smoothly with auto-play, tap to pause, Mute, Save & Shuffle',
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
     'Clean SVG music player controls (Play, Pause, Prev, Next, Shuffle, Close) matching the video player style',

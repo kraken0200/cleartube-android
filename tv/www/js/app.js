@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.21', localVersionCode: 50, latestVersion: '',
+  localVersion: '2.3.22', localVersionCode: 51, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -2183,6 +2183,7 @@ function renderWatch() {
         : s.mode === 'embed'
           ? `<iframe src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen allow="autoplay; encrypted-media"></iframe>`
           : `<video id="tv-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>`}
+      ${s.mode !== 'embed' ? `<div class="tv-buf-ov show" id="tv-buf-ov"><div class="tv-spinner"></div><span>${isTw ? (s.isVod ? 'Loading past stream...' : 'Loading stream...') : 'Loading video...'}</span></div>` : ''}
       <div class="tv-hud" id="tv-hud">
         <div class="tv-hud-top">
           <div>
@@ -2205,7 +2206,7 @@ function renderWatch() {
           <div class="scrub-track tv-focusable" id="tv-scrub-btn" tabindex="0" role="slider" aria-label="Seek timeline">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-tip" id="tv-scrub-tip">0:00</div></div>
           <div class="ctrl-row">
             <div class="ctrl-left">
-              <button type="button" class="p-btn tv-focusable" id="tvw-play">${ICONS.pause}<span>Pause</span></button>
+              <button type="button" class="p-btn tv-focusable" id="tvw-play"><span>Loading...</span></button>
               <button type="button" class="p-btn tv-focusable" id="tvw-r30">${ICONS.rew}<span>30s</span></button>
               <button type="button" class="p-btn tv-focusable" id="tvw-r10">${ICONS.rew}<span>10s</span></button>
               <button type="button" class="p-btn tv-focusable" id="tvw-f10"><span>10s</span>${ICONS.fwd}</button>
@@ -2332,9 +2333,29 @@ function renderWatch() {
   let muted = false;
   let lastSavedAt = 0;
   let ctl = null;
+  let tvBuffering = true;
+  const tvBufEl = document.getElementById('tv-buf-ov');
+  const setTvBuf = (on, label = '') => {
+    tvBuffering = Boolean(on);
+    tvBufEl?.classList.toggle('show', tvBuffering);
+    if (tvBuffering && label && tvBufEl) {
+      const sp = tvBufEl.querySelector('span');
+      if (sp) sp.textContent = label;
+    }
+    const pb = document.getElementById('tvw-play');
+    if (pb) {
+      if (tvBuffering) {
+        pb.innerHTML = '<span>Loading...</span>';
+        pb.style.opacity = '0.7';
+      } else {
+        pb.innerHTML = `${paused ? ICONS.play : ICONS.pause}<span>${paused ? 'Play' : 'Pause'}</span>`;
+        pb.style.opacity = '';
+      }
+    }
+  };
   const syncDom = () => {
     const pb = document.getElementById('tvw-play');
-    if (pb) pb.innerHTML = `${paused ? ICONS.play : ICONS.pause}<span>${paused ? 'Play' : 'Pause'}</span>`;
+    if (pb && !tvBuffering) pb.innerHTML = `${paused ? ICONS.play : ICONS.pause}<span>${paused ? 'Play' : 'Pause'}</span>`;
     const fill = document.getElementById('tv-fill'), knob = document.getElementById('tv-knob'), tip = document.getElementById('tv-scrub-tip');
     let pct = 100;
     if (s.isLive) {
@@ -2428,6 +2449,11 @@ function renderWatch() {
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
+          if (msg.info.playerState === 3 || msg.info.playerState === -1) {
+            setTvBuf(true, 'Buffering...');
+          } else if (msg.info.playerState === 1 || msg.info.playerState === 2 || msg.info.playerState === 0) {
+            setTvBuf(false);
+          }
           if (msg.info.playerState === 1) {
             if (!subsClearedOnce) {
               subsClearedOnce = true;
@@ -2582,8 +2608,13 @@ function renderWatch() {
     video.addEventListener('error', () => {
       if (!isTw) { fallbackToJsApi(video.currentTime); return; }
       if (hls) return;
-      if (!triedHls && activeQ.isHls && window.Hls?.isSupported()) startHlsJs();
-      else toast('Could not play this Twitch video — try another quality.');
+      if (!triedHls && activeQ.isHls && window.Hls?.isSupported()) {
+        setTvBuf(true, 'Retrying stream...');
+        startHlsJs();
+      } else {
+        setTvBuf(false);
+        toast('Could not play this Twitch video — try another quality.');
+      }
     });
     const progKey = getProgressKey(s, state.watchSource);
     let directResumed = !(progKey && s.resumeSec > 2);
@@ -2604,22 +2635,30 @@ function renderWatch() {
       video.addEventListener('loadedmetadata', applyResume);
       video.addEventListener('canplay', applyResume, { once: true });
     }
+    video.addEventListener('loadstart', () => setTvBuf(true, isTw && s.isVod ? 'Loading past stream...' : 'Loading stream...'));
+    video.addEventListener('waiting', () => setTvBuf(true, 'Buffering...'));
+    video.addEventListener('stalled', () => { if (!video.paused && !video.ended) setTvBuf(true, 'Buffering...'); });
+    video.addEventListener('seeking', () => setTvBuf(true, 'Seeking...'));
+    video.addEventListener('playing', () => { paused = false; setTvBuf(false); syncDom(); bumpHud(fakeVid); });
+    video.addEventListener('seeked', () => { if (!video.paused || video.readyState >= 3) setTvBuf(false); });
     video.addEventListener('timeupdate', () => {
       curTime = video.currentTime;
       totalDur = video.duration || s.durationSec || totalDur;
       paused = video.paused;
+      if (tvBuffering && !video.paused && video.readyState >= 3 && curTime > 0) setTvBuf(false);
       syncDom();
       if (progKey && directResumed && Date.now() - lastSavedAt > 4000 && curTime > 3) {
         lastSavedAt = Date.now();
         saveWatchProgress(progKey, curTime, totalDur);
       }
     });
-    video.addEventListener('play', () => { paused = false; syncDom(); bumpHud(fakeVid); });
+    video.addEventListener('play', () => { paused = false; if (video.readyState < 3) setTvBuf(true, 'Buffering...'); syncDom(); bumpHud(fakeVid); });
     video.addEventListener('pause', () => {
-      paused = true; syncDom(); bumpHud(fakeVid);
+      paused = true; setTvBuf(false); syncDom(); bumpHud(fakeVid);
       if (progKey && directResumed && video.currentTime > 3) saveWatchProgress(progKey, video.currentTime, video.duration || s.durationSec || 0);
     });
     video.addEventListener('ended', () => {
+      setTvBuf(false);
       if (progKey && store.watchProgress?.[progKey]) { delete store.watchProgress[progKey]; saveStore(); }
     });
     const applyVideoSubs = (on) => {
@@ -3426,9 +3465,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.21',
+  version: '2.3.22',
   headline: "What's New in ClearTube TV",
   added: [
+    'Loading spinner overlay on Twitch VODs, Twitch Live, and YouTube videos — shows Loading/Buffering instead of Play/Pause until playback actually begins',
     'Real vertical YouTube Shorts viewer on TV — press Up/Down arrows on the Short (or the ▲/▼ buttons) to scroll through Shorts effortlessly',
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
     'Clean SVG music player controls (Play, Pause, Prev, Next) matching the video player style',
