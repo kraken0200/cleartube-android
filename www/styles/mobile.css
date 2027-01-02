@@ -923,7 +923,11 @@ html, body {
   display: flex;
   align-items: center;
   gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.m-ctrl-row::-webkit-scrollbar { display: none; }
+.m-ctrl-row > * { flex-shrink: 0; }
 .m-pbtn {
   height: 30px;
   min-width: 30px;

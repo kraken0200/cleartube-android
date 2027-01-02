@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.23', localVersionCode: 52, latestVersion: '',
+  localVersion: '2.3.24', localVersionCode: 53, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -810,7 +810,8 @@ function buildTvShortEmbedUrl(videoId, muted = false) {
   const origin = /^https?:\/\//i.test(rawOrigin)
     ? `&origin=${encodeURIComponent(rawOrigin)}`
     : '';
-  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
+  const cc = store.showSubtitles === true ? '&cc_load_policy=1&cc_lang_pref=en' : '&cc_load_policy=0';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3${cc}&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
 }
 
 function sendTvShortCmd(func, args = []) {
@@ -3607,7 +3608,7 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.23',
+  version: '2.3.24',
   headline: "What's New in ClearTube TV",
   added: [
     'Series tab on every YouTube channel (next to Videos, Shorts & Live) — browse all series/playlists with infinite scroll & full numbered episode viewer',

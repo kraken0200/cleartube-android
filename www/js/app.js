@@ -51,6 +51,7 @@ const defaultStore = {
   ecoMode: false,
   autoBackup: true,
   autoPlay: true,
+  showSubtitles: false,
   sponsorBlock: true,
   history: [],
   watchProgress: {},
@@ -281,8 +282,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.24',
-  localVersionCode: 52,
+  localVersion: '2.6.25',
+  localVersionCode: 53,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -1143,7 +1144,8 @@ function buildShortEmbedUrl(videoId, muted = false) {
   const origin = /^https?:\/\//i.test(rawOrigin)
     ? `&origin=${encodeURIComponent(rawOrigin)}`
     : '';
-  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
+  const cc = store.showSubtitles === true ? '&cc_load_policy=1&cc_lang_pref=en' : '&cc_load_policy=0';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3${cc}&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
 }
 
 function sendShortCmd(func, args = []) {
@@ -2900,6 +2902,7 @@ function renderWatch() {
         ${s.qualities?.length > 1 ? `<select class="m-btn" id="w-q-bar" style="padding:0 12px;height:36px">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>Quality: ${esc(q.label)}</option>`).join('')}</select>` : ''}
         ${!isTw && !s.isLive ? `<button type="button" class="m-btn ${findOfflineVideo(s.videoId) ? 'primary' : ''}" id="w-dl">${M_ICONS.download}<span>${state.offlineDownloadingId === s.videoId ? `${Math.max(0, state.offlinePct)}%` : findOfflineVideo(s.videoId) ? 'Saved Offline ✓' : 'Download'}</span></button>` : ''}
         ${!isTw && !s.isLive ? `<button type="button" class="m-btn ${store.autoPlay !== false ? 'primary' : ''}" id="w-autoplay">${store.autoPlay !== false ? 'Autoplay ON' : 'Autoplay OFF'}</button>` : ''}
+        <button type="button" class="m-btn ${store.showSubtitles === true ? 'primary' : ''}" id="w-cc-bar">${store.showSubtitles === true ? 'Subtitles ON' : 'Subtitles OFF'}</button>
         <button type="button" class="m-btn" id="w-share">${M_ICONS.share}<span>Share</span></button>
       </div>
     </div>
@@ -3163,8 +3166,10 @@ function renderWatch() {
       if (on) {
         ytCmd('loadModule', ['captions']);
         ytCmd('setOption', ['captions', 'track', { languageCode: 'en' }]);
+        ytCmd('setOption', ['cc', 'track', { languageCode: 'en' }]);
       } else {
         ytCmd('setOption', ['captions', 'track', {}]);
+        ytCmd('setOption', ['cc', 'track', {}]);
         ytCmd('unloadModule', ['captions']);
         ytCmd('unloadModule', ['cc']);
       }
@@ -3507,14 +3512,38 @@ function renderWatch() {
     ctl?.setMuted(nm);
     e.currentTarget.innerHTML = nm ? M_ICONS.mute : M_ICONS.vol;
   });
-  pane.querySelector('#w-cc')?.addEventListener('click', (e) => {
+  const syncCcBtns = () => {
+    const on = store.showSubtitles === true;
+    const pBtn = pane.querySelector('#w-cc');
+    if (pBtn) {
+      pBtn.style.opacity = on ? '1' : '0.55';
+      pBtn.style.borderBottom = on ? '2px solid var(--ct-accent)' : '';
+    }
+    const bBtn = pane.querySelector('#w-cc-bar');
+    if (bBtn) {
+      bBtn.classList.toggle('primary', on);
+      bBtn.textContent = on ? 'Subtitles ON' : 'Subtitles OFF';
+    }
+  };
+  const toggleMobileSubs = () => {
     store.showSubtitles = store.showSubtitles !== true;
     saveStore();
-    ctl?.setSubtitles?.(store.showSubtitles);
-    e.currentTarget.style.opacity = store.showSubtitles ? '1' : '0.55';
-    e.currentTarget.style.borderBottom = store.showSubtitles ? '2px solid var(--ct-accent)' : '';
-    toast(store.showSubtitles ? 'Subtitles ON' : 'Subtitles OFF');
-  });
+    syncCcBtns();
+    const on = store.showSubtitles === true;
+    if (on && !isTw && !isJsApi && s.mode !== 'embed') {
+      const v = document.getElementById('w-video');
+      const hasTracks = (v?.textTracks?.length || 0) > 0 || (hls?.subtitleTracks?.length || 0) > 0;
+      if (!hasTracks) {
+        toast('Enabling YouTube subtitles...');
+        fallbackMobileJsApi(ctl?.getTime?.() || v?.currentTime || 0);
+        return;
+      }
+    }
+    ctl?.setSubtitles?.(on);
+    toast(on ? 'Subtitles ON' : 'Subtitles OFF');
+  };
+  pane.querySelector('#w-cc')?.addEventListener('click', toggleMobileSubs);
+  pane.querySelector('#w-cc-bar')?.addEventListener('click', toggleMobileSubs);
   const flashSeek = (side) => {
     const el = document.getElementById(side === 'l' ? 'w-flash-l' : 'w-flash-r');
     if (!el) return;
@@ -4274,9 +4303,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.24',
+  version: '2.6.25',
   headline: "What's New in ClearTube",
   added: [
+    'Subtitles ON/OFF button right below the video (plus inside the player bar & Settings) — auto-loads YouTube captions even on direct streams & Shorts',
     'Series tab on every YouTube channel (next to Videos, Shorts & Live) — browse all series/playlists with infinite scroll & full numbered episode viewer',
     'Loading spinner overlay on Twitch VODs, Twitch Live, and YouTube videos — shows Loading/Buffering instead of Play/Pause until playback actually begins',
     'Real vertical YouTube Shorts feed — swipe up/down to scroll Shorts smoothly with auto-play, tap to pause, Mute, Save & Shuffle',
