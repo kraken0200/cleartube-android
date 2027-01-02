@@ -69,12 +69,12 @@ public class ClearTubeUpdater extends Plugin {
             getActivity().runOnUiThread(() -> {
                 View v = getBridge().getWebView();
                 if (v != null) {
-                    v.requestFocus();
-                    v.requestFocusFromTouch();
+                    // Only request WebView focus if it doesn't already have focus,
+                    // otherwise Android TV/Firestick steals focus from the HTML <input>!
+                    if (!v.hasFocus()) v.requestFocus();
                     InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
                     if (imm != null) {
                         imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT);
-                        imm.showSoftInput(v, InputMethodManager.SHOW_FORCED);
                     }
                 }
             });

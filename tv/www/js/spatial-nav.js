@@ -296,7 +296,7 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
   // Only allow text inputs to open the keyboard on explicit user tap/click or OK/Enter
   document.addEventListener('pointerdown', (e) => {
     const t = e.target;
-    if (isTextInput(t)) t.dataset.kbdActive = '1';
+    if (isTextInput(t) && t.dataset.tvKbd !== '1') t.dataset.kbdActive = '1';
     const f = t.closest?.('.tv-focusable');
     if (f) captureMeta(f);
   }, true);
@@ -379,6 +379,10 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
       if (f && f.classList.contains('tv-focusable')) {
         if (isTextInput(f)) {
           e.preventDefault();
+          if (f.dataset.tvKbd === '1') {
+            f.click();
+            return;
+          }
           skipNextEnterKeyup = true;
           f.dataset.kbdActive = '1';
           f.focus();

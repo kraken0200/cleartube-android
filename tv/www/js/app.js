@@ -2277,8 +2277,8 @@ function renderSettings() {
           </div>
           ${configured ? `
             <form id="tvcta-auth-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
-              <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tvcta-email" placeholder="Email address"><button type="button" class="chip tv-focusable" id="tvcta-email-kbd" style="height:46px">⌨ Keys</button></div>
-              <div class="tv-search-row" style="margin:0"><input type="password" class="tv-input tv-focusable" id="tvcta-pass" placeholder="Password (6+ characters)"><button type="button" class="chip tv-focusable" id="tvcta-pass-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="tv-search-row" style="margin:0"><input type="text" readonly data-tv-kbd="1" class="tv-input tv-focusable" id="tvcta-email" placeholder="Email address (press OK to type)" value="${esc(state.cloudDraftEmail || '')}"><button type="button" class="chip tv-focusable" id="tvcta-email-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="tv-search-row" style="margin:0"><input type="password" readonly data-tv-kbd="1" class="tv-input tv-focusable" id="tvcta-pass" placeholder="Password (6+ characters, press OK)"><button type="button" class="chip tv-focusable" id="tvcta-pass-kbd" style="height:46px">⌨ Keys</button></div>
               <div class="chips-row" style="margin-bottom:0">
                 <button type="submit" class="chip primary tv-focusable" id="tvcta-signin" ${state.cloudBusy ? 'disabled' : ''}>Sign In</button>
                 <button type="button" class="chip tv-focusable" id="tvcta-signup" ${state.cloudBusy ? 'disabled' : ''}>Create Account</button>
@@ -2287,8 +2287,8 @@ function renderSettings() {
             </form>` : ''}
           ${!configured || state.cloudShowSetup ? `
             <form id="tvcta-cfg-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
-              <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tvcta-url" placeholder="Supabase Project URL (https://xxxx.supabase.co)" value="${esc(cfg.url)}"><button type="button" class="chip tv-focusable" id="tvcta-url-kbd" style="height:46px">⌨ Keys</button></div>
-              <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tvcta-key" placeholder="Supabase public anon key" value="${esc(cfg.anonKey)}"><button type="button" class="chip tv-focusable" id="tvcta-key-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="tv-search-row" style="margin:0"><input type="text" readonly data-tv-kbd="1" class="tv-input tv-focusable" id="tvcta-url" placeholder="Supabase Project URL (https://xxxx.supabase.co)" value="${esc(cfg.url)}"><button type="button" class="chip tv-focusable" id="tvcta-url-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="tv-search-row" style="margin:0"><input type="text" readonly data-tv-kbd="1" class="tv-input tv-focusable" id="tvcta-key" placeholder="Supabase public anon key" value="${esc(cfg.anonKey)}"><button type="button" class="chip tv-focusable" id="tvcta-key-kbd" style="height:46px">⌨ Keys</button></div>
               <div class="chips-row" style="margin-bottom:0"><button type="submit" class="chip primary tv-focusable">Save Server</button></div>
             </form>` : ''}`;
       })()}
@@ -2347,10 +2347,16 @@ function renderSettings() {
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Firestick Eco Mode ON' : 'Balanced Mode ON'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); };
   pane.querySelector('#tvcta-tog-setup')?.addEventListener('click', () => { state.cloudShowSetup = !state.cloudShowSetup; renderSettings(); });
-  pane.querySelector('#tvcta-email-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-email'), null, 'Email Address'));
-  pane.querySelector('#tvcta-pass-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-pass'), null, 'Password'));
-  pane.querySelector('#tvcta-url-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-url'), null, 'Supabase Project URL'));
-  pane.querySelector('#tvcta-key-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-key'), null, 'Supabase Public Anon Key'));
+  const bindKbdInp = (inpSel, btnSel, title) => {
+    const inp = pane.querySelector(inpSel);
+    const open = () => { if (inp) openTvKeyboard(inp, null, title); };
+    inp?.addEventListener('click', open);
+    pane.querySelector(btnSel)?.addEventListener('click', open);
+  };
+  bindKbdInp('#tvcta-email', '#tvcta-email-kbd', 'Email Address');
+  bindKbdInp('#tvcta-pass', '#tvcta-pass-kbd', 'Password');
+  bindKbdInp('#tvcta-url', '#tvcta-url-kbd', 'Supabase Project URL');
+  bindKbdInp('#tvcta-key', '#tvcta-key-kbd', 'Supabase Public Anon Key');
   pane.querySelector('#tvcta-cfg-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const url = pane.querySelector('#tvcta-url')?.value?.trim() || '';
@@ -2365,9 +2371,11 @@ function renderSettings() {
     e.preventDefault();
     const email = pane.querySelector('#tvcta-email')?.value?.trim() || '';
     const pass = pane.querySelector('#tvcta-pass')?.value || '';
+    state.cloudDraftEmail = email;
     state.cloudBusy = true; renderSettings();
     try {
       await cloudSignIn(email, pass);
+      state.cloudDraftEmail = '';
       toast('Signed in! Syncing your library...');
       await runCloudSync(true);
     } catch (err) { toast(err.message); }
@@ -2376,11 +2384,12 @@ function renderSettings() {
   pane.querySelector('#tvcta-signup')?.addEventListener('click', async () => {
     const email = pane.querySelector('#tvcta-email')?.value?.trim() || '';
     const pass = pane.querySelector('#tvcta-pass')?.value || '';
+    state.cloudDraftEmail = email;
     state.cloudBusy = true; renderSettings();
     try {
       const r = await cloudSignUp(email, pass);
       if (r.needsConfirm) toast(r.message);
-      else { toast('Account created & signed in!'); await runCloudSync(true); }
+      else { state.cloudDraftEmail = ''; toast('Account created & signed in!'); await runCloudSync(true); }
     } catch (err) { toast(err.message); }
     finally { state.cloudBusy = false; renderSettings(); }
   });
@@ -2702,8 +2711,8 @@ function showTvAuthPrompt(force = false) {
       <h2 style="margin:0 0 6px;font-size:1.45rem">Sign In or Create Account</h2>
       <p style="margin:0 0 14px;font-size:0.88rem;line-height:1.4;color:var(--ct-text-muted)">Sync your subscriptions, Twitch follows, playlists, history &amp; settings across your TV, Phone &amp; iPhone. You can always create an account later in <strong>Settings</strong>.</p>
       <form id="tv-ap-form" style="display:flex;flex-direction:column;gap:9px">
-        <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tv-ap-email" placeholder="Email address"><button type="button" class="chip tv-focusable" id="tv-ap-email-kbd" style="height:46px">⌨ Keys</button></div>
-        <div class="tv-search-row" style="margin:0"><input type="password" class="tv-input tv-focusable" id="tv-ap-pass" placeholder="Password (6+ characters)"><button type="button" class="chip tv-focusable" id="tv-ap-pass-kbd" style="height:46px">⌨ Keys</button></div>
+        <div class="tv-search-row" style="margin:0"><input type="text" readonly data-tv-kbd="1" class="tv-input tv-focusable" id="tv-ap-email" placeholder="Email address (press OK to type)"><button type="button" class="chip tv-focusable" id="tv-ap-email-kbd" style="height:46px">⌨ Keys</button></div>
+        <div class="tv-search-row" style="margin:0"><input type="password" readonly data-tv-kbd="1" class="tv-input tv-focusable" id="tv-ap-pass" placeholder="Password (6+ characters, press OK)"><button type="button" class="chip tv-focusable" id="tv-ap-pass-kbd" style="height:46px">⌨ Keys</button></div>
         <div id="tv-ap-err" style="display:none;color:#fb7185;font-size:0.84rem"></div>
         <div class="chips-row" style="margin:6px 0 0;justify-content:stretch">
           <button type="submit" class="chip primary tv-focusable" id="tv-ap-signin" style="flex:1;justify-content:center;height:44px">Sign In</button>
@@ -2727,8 +2736,12 @@ function showTvAuthPrompt(force = false) {
     const el = modal.querySelector('#tv-ap-err');
     if (el) { el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
   };
-  modal.querySelector('#tv-ap-email-kbd').onclick = () => openTvKeyboard(modal.querySelector('#tv-ap-email'), null, 'Email Address');
-  modal.querySelector('#tv-ap-pass-kbd').onclick = () => openTvKeyboard(modal.querySelector('#tv-ap-pass'), null, 'Password');
+  const openApEmail = () => openTvKeyboard(modal.querySelector('#tv-ap-email'), null, 'Email Address');
+  const openApPass = () => openTvKeyboard(modal.querySelector('#tv-ap-pass'), null, 'Password');
+  modal.querySelector('#tv-ap-email').onclick = openApEmail;
+  modal.querySelector('#tv-ap-email-kbd').onclick = openApEmail;
+  modal.querySelector('#tv-ap-pass').onclick = openApPass;
+  modal.querySelector('#tv-ap-pass-kbd').onclick = openApPass;
   modal.querySelector('#tv-ap-form').onsubmit = async (e) => {
     e.preventDefault(); showErr('');
     try {
