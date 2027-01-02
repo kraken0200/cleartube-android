@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.2.3', localVersionCode: 26, latestVersion: '',
+  localVersion: '2.2.4', localVersionCode: 27, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -346,7 +346,6 @@ function switchTab(tab, focusContent = false, push = true) {
 // ---------------- HOME ----------------
 function ytCardHtml(v) {
   const hasCh = Boolean(v.channelId || v.channel);
-  const subbed = isSubscribed(v.channelId);
   return `
     <div style="display:flex;flex-direction:column;gap:4px">
       <button type="button" class="video-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}" data-yt-c="${esc(v.channel)}">
@@ -363,9 +362,8 @@ function ytCardHtml(v) {
           </div>
         </div>
       </button>
-      ${hasCh ? `<div class="yt-card-foot">
+      ${hasCh ? `<div class="yt-card-foot" style="justify-content:flex-start">
         <button type="button" class="yt-ch-chip tv-focusable" data-open-ch="${esc(v.channelId || v.channel)}">${esc(v.channel || 'Channel')}</button>
-        ${v.channelId ? `<button type="button" class="yt-mini-sub tv-focusable ${subbed ? 'subbed' : ''}" data-yt-sub="${esc(v.channelId)}" data-yt-subn="${esc(v.channel)}" data-yt-suba="${esc(v.avatar || '')}">${subbed ? 'Subbed ✓' : '+ Sub'}</button>` : ''}
       </div>` : ''}
     </div>`;
 }

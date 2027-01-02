@@ -63,38 +63,79 @@ export function moveFocus(dir) {
   const r = active.getBoundingClientRect();
   const cx = r.left + r.width / 2;
   const cy = r.top + r.height / 2;
+  const inSidebar = Boolean(active.closest?.('.sidebar'));
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+
+  const pickBest = (strictOverlap, preferMainFromSidebar) => {
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const cand of list) {
+      if (cand === active) continue;
+      if (preferMainFromSidebar && !cand.closest?.('#tv-stage')) continue;
+      const cr = cand.getBoundingClientRect();
+      // When jumping horizontally out of sidebar, skip items scrolled completely off-screen
+      if (preferMainFromSidebar && (cr.bottom < 0 || cr.top > vh)) continue;
+
+      const tx = cr.left + cr.width / 2;
+      const ty = cr.top + cr.height / 2;
+      const dx = tx - cx;
+      const dy = ty - cy;
+      // Distance from active center to nearest point on candidate's perpendicular edge
+      // so full-width sliders/bars directly above buttons always win over distant buttons!
+      const perpX = cx < cr.left ? cr.left - cx : (cx > cr.right ? cx - cr.right : 0);
+      const perpY = cy < cr.top ? cr.top - cy : (cy > cr.bottom ? cy - cr.bottom : 0);
+      const overlapX = Math.min(r.right, cr.right) - Math.max(r.left, cr.left);
+      const overlapY = Math.min(r.bottom, cr.bottom) - Math.max(r.top, cr.top);
+
+      let ok = false;
+      let primary = 0;
+      let secondary = 0;
+      if (dir === 'right') {
+        ok = dx > 10 && cr.right > r.right - 2;
+        if (strictOverlap) ok = ok && overlapY > Math.min(10, Math.min(r.height, cr.height) * 0.25);
+        primary = Math.max(0, cr.left - r.right + 12);
+        secondary = perpY;
+      } else if (dir === 'left') {
+        ok = dx < -10 && cr.left < r.left + 2;
+        if (strictOverlap) ok = ok && overlapY > Math.min(10, Math.min(r.height, cr.height) * 0.25);
+        primary = Math.max(0, r.left - cr.right + 12);
+        secondary = perpY;
+      } else if (dir === 'down') {
+        ok = dy > 10 && cr.bottom > r.bottom - 2;
+        if (strictOverlap) ok = ok && overlapX > Math.min(10, Math.min(r.width, cr.width) * 0.2);
+        primary = Math.max(0, cr.top - r.bottom + 12);
+        secondary = perpX;
+      } else if (dir === 'up') {
+        ok = dy < -10 && cr.top < r.top + 2;
+        if (strictOverlap) ok = ok && overlapX > Math.min(10, Math.min(r.width, cr.width) * 0.2);
+        primary = Math.max(0, r.top - cr.bottom + 12);
+        secondary = perpX;
+      }
+      if (!ok) continue;
+
+      // Ignore far off-screen horizontally when navigating vertically in grids
+      if ((dir === 'up' || dir === 'down') && (cr.right < 0 || cr.left > vw)) continue;
+
+      const score = primary + secondary * 1.8;
+      if (score < bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+    return best;
+  };
 
   let best = null;
-  let bestScore = Infinity;
-
-  for (const cand of list) {
-    if (cand === active) continue;
-    const cr = cand.getBoundingClientRect();
-    const tx = cr.left + cr.width / 2;
-    const ty = cr.top + cr.height / 2;
-    const dx = tx - cx;
-    const dy = ty - cy;
-    // Distance from active center to nearest point on candidate's perpendicular edge
-    // so full-width sliders/bars directly above buttons always win over distant buttons!
-    const perpX = cx < cr.left ? cr.left - cx : (cx > cr.right ? cx - cr.right : 0);
-    const perpY = cy < cr.top ? cr.top - cy : (cy > cr.bottom ? cy - cr.bottom : 0);
-
-    let ok = false;
-    let primary = 0;
-    let secondary = 0;
-    if (dir === 'right') { ok = dx > 12 && cr.right > r.right; primary = Math.max(0, cr.left - cx); secondary = perpY; }
-    else if (dir === 'left') { ok = dx < -12 && cr.left < r.left; primary = Math.max(0, cx - cr.right); secondary = perpY; }
-    else if (dir === 'down') { ok = dy > 12 && cr.bottom > r.bottom; primary = Math.max(0, cr.top - cy); secondary = perpX; }
-    else if (dir === 'up') { ok = dy < -12 && cr.top < r.top; primary = Math.max(0, cy - cr.bottom); secondary = perpX; }
-    if (!ok) continue;
-
-    // Heavily favor aligned items along the pressed direction (feels like native Android TV!)
-    const score = primary + secondary * 2.4;
-    if (score < bestScore) {
-      bestScore = score;
-      best = cand;
-    }
+  // 1. Exiting the left sidebar with Right: always land cleanly on visible content in the active pane!
+  if (inSidebar && dir === 'right') {
+    best = pickBest(true, true) || pickBest(false, true);
   }
+  // 2. Prefer strictly row/column-aligned neighbor first (silky smooth across uneven button rows & grids)
+  if (!best) best = pickBest(true, false);
+  // 3. Otherwise fall back to the nearest candidate in that direction (no dead-ends!)
+  if (!best) best = pickBest(false, false);
 
   if (best) return setFocus(best, true);
   return false;
