@@ -8,6 +8,10 @@ import {
   ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks,
   ytGetWatchMeta, ytGetComments
 } from './features.js';
+import {
+  getCloudConfig, setCloudConfig, isCloudConfigured, getCloudSession,
+  cloudSignUp, cloudSignIn, cloudSignOut, cloudSyncNow, cloudPush
+} from './cloudSync.js';
 import { installSpatialNav, setFocus, focusFirst, getFocused } from './spatial-nav.js';
 
 const STORE_KEY = 'ct_tv_store_v1';
@@ -52,8 +56,37 @@ let store = (() => {
 })();
 let backupTimer = null;
 let prefsTimer = null;
+let cloudPushTimer = null;
 let restoreAttempted = false;
 const BACKUP_FILE = 'cleartube-tv-backup.json';
+
+function scheduleCloudPush() {
+  const cfg = getCloudConfig();
+  if (!cfg.autoSync || !isCloudConfigured() || !getCloudSession()) return;
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(() => {
+    cloudPush(store).then(() => { state.cloudLastSync = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }).catch(() => {});
+  }, 4000);
+}
+
+async function runCloudSync(manual = false) {
+  if (!isCloudConfigured() || !getCloudSession()) return;
+  state.cloudBusy = true;
+  if (state.tab === 'settings') renderSettings();
+  try {
+    const r = await cloudSyncNow(store);
+    store = { ...defaultStore, ...r.merged };
+    localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    applyTheme();
+    state.cloudLastSync = r.syncedAt;
+    if (manual) toast(`Synced with ClearTube Cloud (${r.syncedAt})!`);
+  } catch (e) {
+    if (manual) toast(`Sync error: ${e.message}`);
+  } finally {
+    state.cloudBusy = false;
+    if (state.tab === 'settings') renderSettings();
+  }
+}
 
 function hasUserData(s = store) {
   if (!s || typeof s !== 'object') return false;
@@ -143,6 +176,7 @@ const saveStore = () => {
     clearTimeout(backupTimer);
     backupTimer = setTimeout(() => writeBackupNow(false), 2500);
   }
+  if (hasUserData(store) || restoreAttempted) scheduleCloudPush();
 };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -162,7 +196,8 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.2.5', localVersionCode: 28, latestVersion: '',
+  localVersion: '2.3.0', localVersionCode: 29, latestVersion: '',
+  cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -2144,6 +2179,53 @@ function renderSettings() {
     </div>
 
     <div class="tv-set-card">
+      ${(() => {
+        const cfg = getCloudConfig();
+        const sess = getCloudSession();
+        const configured = isCloudConfigured();
+        if (sess) {
+          return `
+            <div class="tv-upd-row">
+              <div>
+                <div class="tv-set-title">ClearTube Account</div>
+                <div class="tv-upd-meta">Signed in as <strong>${esc(sess.user.email)}</strong>${state.cloudLastSync ? ` · Synced ${esc(state.cloudLastSync)}` : ''}</div>
+              </div>
+              <span class="tv-upd-badge ok">Connected</span>
+            </div>
+            <div class="chips-row" style="margin-bottom:0">
+              <button type="button" class="chip primary tv-focusable" id="tvcta-sync-now" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? 'Syncing...' : 'Sync Now'}</button>
+              <button type="button" class="chip tv-focusable ${cfg.autoSync ? 'primary' : ''}" id="tvcta-auto-sync">Auto-Sync: ${cfg.autoSync ? 'ON' : 'OFF'}</button>
+              <button type="button" class="chip tv-focusable" id="tvcta-signout">Sign Out</button>
+            </div>`;
+        }
+        return `
+          <div class="tv-upd-row">
+            <div>
+              <div class="tv-set-title">ClearTube Account (Cross-Device Sync)</div>
+              <div class="tv-upd-meta">${configured ? 'Sign in to sync subs, Twitch follows, playlists, history &amp; settings across TV, Phone, iOS &amp; PC.' : 'Connect your free Supabase project once to enable cloud accounts across all devices.'}</div>
+            </div>
+            <span class="tv-upd-badge ${configured ? 'ok' : 'warn'}">${configured ? 'Ready' : 'Setup Needed'}</span>
+          </div>
+          ${configured ? `
+            <form id="tvcta-auth-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+              <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tvcta-email" placeholder="Email address"><button type="button" class="chip tv-focusable" id="tvcta-email-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="tv-search-row" style="margin:0"><input type="password" class="tv-input tv-focusable" id="tvcta-pass" placeholder="Password (6+ characters)"><button type="button" class="chip tv-focusable" id="tvcta-pass-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="chips-row" style="margin-bottom:0">
+                <button type="submit" class="chip primary tv-focusable" id="tvcta-signin" ${state.cloudBusy ? 'disabled' : ''}>Sign In</button>
+                <button type="button" class="chip tv-focusable" id="tvcta-signup" ${state.cloudBusy ? 'disabled' : ''}>Create Account</button>
+                <button type="button" class="chip tv-focusable" id="tvcta-tog-setup">${state.cloudShowSetup ? 'Hide Server' : 'Server Settings'}</button>
+              </div>
+            </form>` : ''}
+          ${!configured || state.cloudShowSetup ? `
+            <form id="tvcta-cfg-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+              <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tvcta-url" placeholder="Supabase Project URL (https://xxxx.supabase.co)" value="${esc(cfg.url)}"><button type="button" class="chip tv-focusable" id="tvcta-url-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tvcta-key" placeholder="Supabase public anon key" value="${esc(cfg.anonKey)}"><button type="button" class="chip tv-focusable" id="tvcta-key-kbd" style="height:46px">⌨ Keys</button></div>
+              <div class="chips-row" style="margin-bottom:0"><button type="submit" class="chip primary tv-focusable">Save Server</button></div>
+            </form>` : ''}`;
+      })()}
+    </div>
+
+    <div class="tv-set-card">
       <div class="tv-upd-row">
         <div>
           <div class="tv-set-title">Backup &amp; Keep Data on Uninstall</div>
@@ -2194,6 +2276,52 @@ function renderSettings() {
   };
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Firestick Eco Mode ON' : 'Balanced Mode ON'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); };
+  pane.querySelector('#tvcta-tog-setup')?.addEventListener('click', () => { state.cloudShowSetup = !state.cloudShowSetup; renderSettings(); });
+  pane.querySelector('#tvcta-email-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-email'), null, 'Email Address'));
+  pane.querySelector('#tvcta-pass-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-pass'), null, 'Password'));
+  pane.querySelector('#tvcta-url-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-url'), null, 'Supabase Project URL'));
+  pane.querySelector('#tvcta-key-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvcta-key'), null, 'Supabase Public Anon Key'));
+  pane.querySelector('#tvcta-cfg-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const url = pane.querySelector('#tvcta-url')?.value?.trim() || '';
+    const anonKey = pane.querySelector('#tvcta-key')?.value?.trim() || '';
+    if (!url.startsWith('https://') || anonKey.length < 20) { toast('Enter a valid https:// Supabase URL and public anon key.'); return; }
+    setCloudConfig({ url, anonKey });
+    state.cloudShowSetup = false;
+    toast('Cloud server saved! You can now Create Account or Sign In.');
+    renderSettings();
+  });
+  pane.querySelector('#tvcta-auth-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = pane.querySelector('#tvcta-email')?.value?.trim() || '';
+    const pass = pane.querySelector('#tvcta-pass')?.value || '';
+    state.cloudBusy = true; renderSettings();
+    try {
+      await cloudSignIn(email, pass);
+      toast('Signed in! Syncing your library...');
+      await runCloudSync(true);
+    } catch (err) { toast(err.message); }
+    finally { state.cloudBusy = false; renderSettings(); }
+  });
+  pane.querySelector('#tvcta-signup')?.addEventListener('click', async () => {
+    const email = pane.querySelector('#tvcta-email')?.value?.trim() || '';
+    const pass = pane.querySelector('#tvcta-pass')?.value || '';
+    state.cloudBusy = true; renderSettings();
+    try {
+      const r = await cloudSignUp(email, pass);
+      if (r.needsConfirm) toast(r.message);
+      else { toast('Account created & signed in!'); await runCloudSync(true); }
+    } catch (err) { toast(err.message); }
+    finally { state.cloudBusy = false; renderSettings(); }
+  });
+  pane.querySelector('#tvcta-sync-now')?.addEventListener('click', () => runCloudSync(true));
+  pane.querySelector('#tvcta-auto-sync')?.addEventListener('click', () => {
+    const c = getCloudConfig(); setCloudConfig({ autoSync: !c.autoSync });
+    toast(!c.autoSync ? 'Cloud Auto-Sync ON' : 'Cloud Auto-Sync OFF'); renderSettings();
+  });
+  pane.querySelector('#tvcta-signout')?.addEventListener('click', async () => {
+    await cloudSignOut(); state.cloudLastSync = ''; toast('Signed out (local data kept safe).'); renderSettings();
+  });
   pane.querySelector('#tvs-auto-bak')?.addEventListener('click', async () => {
     store.autoBackup = store.autoBackup === false;
     saveStore();
@@ -2372,7 +2500,7 @@ function init() {
     paintTvAdblockPill();
     if (state.tab === 'settings') renderSettings();
   };
-  setTimeout(() => { checkForUpdate(true); runAutoSync(); }, 3500);
+  setTimeout(() => { checkForUpdate(true); runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
 }
 

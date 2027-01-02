@@ -8,6 +8,10 @@ import {
   ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks,
   ytGetWatchMeta, ytGetComments
 } from './features.js';
+import {
+  getCloudConfig, setCloudConfig, isCloudConfigured, getCloudSession,
+  cloudSignUp, cloudSignIn, cloudSignOut, cloudSyncNow, cloudPush
+} from './cloudSync.js';
 
 const M_ICONS = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="7 5 19 12 7 19 7 5"/></svg>',
@@ -63,8 +67,37 @@ function loadStore() {
 let store = loadStore();
 let backupTimer = null;
 let prefsTimer = null;
+let cloudPushTimer = null;
 let restoreAttempted = false;
 const BACKUP_FILE = 'cleartube-backup.json';
+
+function scheduleCloudPush() {
+  const cfg = getCloudConfig();
+  if (!cfg.autoSync || !isCloudConfigured() || !getCloudSession()) return;
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(() => {
+    cloudPush(store).then(() => { state.cloudLastSync = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }).catch(() => {});
+  }, 4000);
+}
+
+async function runCloudSync(manual = false) {
+  if (!isCloudConfigured() || !getCloudSession()) return;
+  state.cloudBusy = true;
+  if (state.tab === 'settings') renderSettings();
+  try {
+    const r = await cloudSyncNow(store);
+    store = { ...defaultStore, ...r.merged };
+    localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    applyTheme();
+    state.cloudLastSync = r.syncedAt;
+    if (manual) toast(`Synced with ClearTube Cloud (${r.syncedAt})!`);
+  } catch (e) {
+    if (manual) toast(`Sync error: ${e.message}`);
+  } finally {
+    state.cloudBusy = false;
+    if (state.tab === 'settings') renderSettings();
+  }
+}
 
 function hasUserData(s = store) {
   if (!s || typeof s !== 'object') return false;
@@ -160,6 +193,8 @@ const saveStore = () => {
     clearTimeout(backupTimer);
     backupTimer = setTimeout(() => writeBackupNow(false), 2500);
   }
+  // Layer 4: optional ClearTube Account cloud sync across Phone, iOS, TV & PC!
+  if (hasUserData(store) || restoreAttempted) scheduleCloudPush();
 };
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -219,8 +254,11 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.5.3',
-  localVersionCode: 27,
+  localVersion: '2.6.0',
+  localVersionCode: 28,
+  cloudBusy: false,
+  cloudLastSync: '',
+  cloudShowSetup: false,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -2541,6 +2579,53 @@ function renderSettings() {
     </div>
 
     <div class="m-set-card">
+      ${(() => {
+        const cfg = getCloudConfig();
+        const sess = getCloudSession();
+        const configured = isCloudConfigured();
+        if (sess) {
+          return `
+            <div class="m-upd-row">
+              <div>
+                <div class="m-set-title">ClearTube Account</div>
+                <div class="m-upd-meta">Signed in as <strong>${esc(sess.user.email)}</strong>${state.cloudLastSync ? ` · Synced ${esc(state.cloudLastSync)}` : ''}</div>
+              </div>
+              <span class="m-upd-badge ok">Connected</span>
+            </div>
+            <div class="m-upd-actions">
+              <button type="button" class="m-pill-btn primary" id="cta-sync-now" ${state.cloudBusy ? 'disabled' : ''}>${state.cloudBusy ? 'Syncing...' : 'Sync Now'}</button>
+              <button type="button" class="m-pill-btn ${cfg.autoSync ? 'primary' : ''}" id="cta-auto-sync">Auto-Sync: ${cfg.autoSync ? 'ON' : 'OFF'}</button>
+              <button type="button" class="m-pill-btn" id="cta-signout">Sign Out</button>
+            </div>`;
+        }
+        return `
+          <div class="m-upd-row">
+            <div>
+              <div class="m-set-title">ClearTube Account (Cross-Device Sync)</div>
+              <div class="m-upd-meta">${configured ? 'Sign in to sync subs, Twitch follows, playlists, history &amp; settings across Phone, iOS, TV &amp; PC.' : 'Connect your free Supabase project once to enable cloud accounts across all devices.'}</div>
+            </div>
+            <span class="m-upd-badge ${configured ? 'ok' : 'warn'}">${configured ? 'Ready' : 'Setup Needed'}</span>
+          </div>
+          ${configured ? `
+            <form id="cta-auth-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+              <input type="email" id="cta-email" placeholder="Email address" autocomplete="email" style="height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--ct-border);background:var(--ct-surface-2);color:var(--ct-text)">
+              <input type="password" id="cta-pass" placeholder="Password (6+ characters)" autocomplete="current-password" style="height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--ct-border);background:var(--ct-surface-2);color:var(--ct-text)">
+              <div class="m-upd-actions">
+                <button type="submit" class="m-pill-btn primary" id="cta-signin" ${state.cloudBusy ? 'disabled' : ''}>Sign In</button>
+                <button type="button" class="m-pill-btn" id="cta-signup" ${state.cloudBusy ? 'disabled' : ''}>Create Account</button>
+                <button type="button" class="m-pill-btn" id="cta-tog-setup">${state.cloudShowSetup ? 'Hide Server' : 'Server Settings'}</button>
+              </div>
+            </form>` : ''}
+          ${!configured || state.cloudShowSetup ? `
+            <form id="cta-cfg-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
+              <input type="url" id="cta-url" placeholder="Supabase Project URL (https://xxxx.supabase.co)" value="${esc(cfg.url)}" style="height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--ct-border);background:var(--ct-surface-2);color:var(--ct-text)">
+              <input type="text" id="cta-key" placeholder="Supabase public anon key" value="${esc(cfg.anonKey)}" style="height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--ct-border);background:var(--ct-surface-2);color:var(--ct-text)">
+              <button type="submit" class="m-pill-btn primary" style="align-self:flex-start">Save Server</button>
+            </form>` : ''}`;
+      })()}
+    </div>
+
+    <div class="m-set-card">
       <div class="m-upd-row">
         <div>
           <div class="m-set-title">Backup &amp; Keep Data on Uninstall</div>
@@ -2596,6 +2681,48 @@ function renderSettings() {
   });
   pane.querySelector('#lib-eco')?.addEventListener('click', () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Eco Mode ON' : 'Balanced Mode ON'); });
   pane.querySelector('#lib-sb')?.addEventListener('click', () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); });
+  pane.querySelector('#cta-tog-setup')?.addEventListener('click', () => { state.cloudShowSetup = !state.cloudShowSetup; renderSettings(); });
+  pane.querySelector('#cta-cfg-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const url = pane.querySelector('#cta-url')?.value?.trim() || '';
+    const anonKey = pane.querySelector('#cta-key')?.value?.trim() || '';
+    if (!url.startsWith('https://') || anonKey.length < 20) { toast('Enter a valid https:// Supabase URL and public anon key.'); return; }
+    setCloudConfig({ url, anonKey });
+    state.cloudShowSetup = false;
+    toast('Cloud server saved! You can now Create Account or Sign In.');
+    renderSettings();
+  });
+  pane.querySelector('#cta-auth-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = pane.querySelector('#cta-email')?.value?.trim() || '';
+    const pass = pane.querySelector('#cta-pass')?.value || '';
+    state.cloudBusy = true; renderSettings();
+    try {
+      await cloudSignIn(email, pass);
+      toast('Signed in! Syncing your library...');
+      await runCloudSync(true);
+    } catch (err) { toast(err.message); }
+    finally { state.cloudBusy = false; renderSettings(); }
+  });
+  pane.querySelector('#cta-signup')?.addEventListener('click', async () => {
+    const email = pane.querySelector('#cta-email')?.value?.trim() || '';
+    const pass = pane.querySelector('#cta-pass')?.value || '';
+    state.cloudBusy = true; renderSettings();
+    try {
+      const r = await cloudSignUp(email, pass);
+      if (r.needsConfirm) toast(r.message);
+      else { toast('Account created & signed in!'); await runCloudSync(true); }
+    } catch (err) { toast(err.message); }
+    finally { state.cloudBusy = false; renderSettings(); }
+  });
+  pane.querySelector('#cta-sync-now')?.addEventListener('click', () => runCloudSync(true));
+  pane.querySelector('#cta-auto-sync')?.addEventListener('click', () => {
+    const c = getCloudConfig(); setCloudConfig({ autoSync: !c.autoSync });
+    toast(!c.autoSync ? 'Cloud Auto-Sync ON' : 'Cloud Auto-Sync OFF'); renderSettings();
+  });
+  pane.querySelector('#cta-signout')?.addEventListener('click', async () => {
+    await cloudSignOut(); state.cloudLastSync = ''; toast('Signed out (local data kept safe).'); renderSettings();
+  });
   pane.querySelector('#set-auto-bak')?.addEventListener('click', async () => {
     store.autoBackup = store.autoBackup === false;
     saveStore();
@@ -2753,7 +2880,7 @@ function init() {
     paintAdblockTopDot();
     if (state.tab === 'settings') renderSettings();
   };
-  setTimeout(() => { checkForUpdate(true); runAutoSync(); }, 3500);
+  setTimeout(() => { checkForUpdate(true); runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
 }
 
