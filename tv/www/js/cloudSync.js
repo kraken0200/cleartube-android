@@ -4,8 +4,8 @@
    Never stores passwords — only short-lived session + refresh tokens locally.
    ========================================================================== */
 
-const DEFAULT_CLOUD_URL = '';
-const DEFAULT_ANON_KEY = '';
+const DEFAULT_CLOUD_URL = 'https://qjaaqrxcgxjkspiwqgha.supabase.co';
+const DEFAULT_ANON_KEY = 'sb_publishable_Ibvd7Oj2GoXurUOI-V55zQ_xqgMiVcQ';
 
 const AUTH_KEY = 'ct_cloud_auth_v1';
 const CFG_KEY = 'ct_cloud_cfg_v1';

@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.0', localVersionCode: 29, latestVersion: '',
+  localVersion: '2.3.1', localVersionCode: 30, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
