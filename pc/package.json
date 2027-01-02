@@ -1,7 +1,7 @@
 {
   "name": "cleartube",
   "productName": "ClearTube",
-  "version": "2.8.10",
+  "version": "2.8.11",
   "description": "A sleek, ad-free, deeply customizable desktop YouTube player.",
   "main": "src/main/main.js",
   "author": "ClearTube",
