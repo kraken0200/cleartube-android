@@ -1248,6 +1248,7 @@ function closeWatch() {
   destroyWatchMedia(); state.watchOpen = false;
   const ov = document.getElementById('tv-watch-overlay');
   ov.classList.remove('open'); ov.innerHTML = '';
+  window.__ctRefreshKeepAwake?.();
   setTimeout(() => { if (!lastFocused || !setFocus(lastFocused, true)) restoreFocus(); }, 50);
 }
 function bumpHud(video) {
@@ -1261,6 +1262,7 @@ async function openYtVideo(videoId, title = '', channel = '') {
   lastFocused = getFocused(); destroyWatchMedia();
   document.getElementById('tv-audio-el')?.pause();
   state.watchOpen = true; state.watchSource = 'yt'; state.infoOpen = false;
+  window.__ctRefreshKeepAwake?.();
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
   ov.innerHTML = `<div class="tv-player-area" style="display:flex;align-items:center;justify-content:center"><div class="tv-loading"><div class="tv-spinner"></div>Extracting clean ad-free stream...</div></div>`;
   const isGeneric = (x, bad) => !x || bad.includes(String(x).trim().toLowerCase());
@@ -1392,6 +1394,7 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
   lastFocused = getFocused(); destroyWatchMedia();
   document.getElementById('tv-audio-el')?.pause();
   state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = false;
+  window.__ctRefreshKeepAwake?.();
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
   ov.innerHTML = `<div class="tv-player-area" style="display:flex;align-items:center;justify-content:center"><div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free past stream...</div></div>`;
   try {
@@ -1408,6 +1411,7 @@ async function openTwitchStream(login) {
   lastFocused = getFocused(); destroyWatchMedia();
   document.getElementById('tv-audio-el')?.pause();
   state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = store.showChat;
+  window.__ctRefreshKeepAwake?.();
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
   ov.innerHTML = `<div class="tv-player-area" style="display:flex;align-items:center;justify-content:center"><div class="tv-loading"><div class="tv-spinner"></div>Connecting ad-free Twitch stream...</div></div>`;
   try {
@@ -2558,6 +2562,36 @@ function init() {
   if (window.Capacitor?.Plugins?.App?.addListener) {
     window.Capacitor.Plugins.App.addListener('backButton', handleTvBack);
   }
+
+  // Keep Google TV / Firestick awake while watching or for 30 min after last remote press
+  let lastActivityAt = Date.now();
+  let lastKeepOn = null;
+  const TV_IDLE_MS = 30 * 60 * 1000;
+  const isTvPlaying = () => {
+    if (state.watchOpen) {
+      const v = document.getElementById('tv-video');
+      if (v) return !v.paused && !v.ended;
+      // Custom jsapi / embed iframe player stays awake while open
+      if (document.getElementById('tv-yt-iframe')) return true;
+      return true;
+    }
+    const a = document.getElementById('tv-audio-el');
+    if (a && !a.paused && !a.ended) return true;
+    return false;
+  };
+  const refreshTvKeepAwake = () => {
+    const shouldStayOn = isTvPlaying() || (Date.now() - lastActivityAt) < TV_IDLE_MS;
+    if (shouldStayOn === lastKeepOn) return;
+    lastKeepOn = shouldStayOn;
+    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.setKeepScreenOn?.({ on: shouldStayOn }); } catch {}
+  };
+  window.__ctRefreshKeepAwake = () => { lastKeepOn = null; lastActivityAt = Date.now(); refreshTvKeepAwake(); };
+  window.__ctMarkTvActive = () => { lastActivityAt = Date.now(); refreshTvKeepAwake(); };
+  ['keydown', 'pointerdown', 'touchstart', 'wheel'].forEach((ev) => {
+    document.addEventListener(ev, () => { lastActivityAt = Date.now(); if (lastKeepOn === false) refreshTvKeepAwake(); }, { passive: true });
+  });
+  refreshTvKeepAwake();
+  setInterval(refreshTvKeepAwake, 60 * 1000);
 
   setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();

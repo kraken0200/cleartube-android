@@ -13,6 +13,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -32,6 +33,23 @@ import java.nio.charset.StandardCharsets;
 
 @CapacitorPlugin(name = "ClearTubeUpdater")
 public class ClearTubeUpdater extends Plugin {
+
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", true));
+        try {
+            getActivity().runOnUiThread(() -> {
+                if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("on", on);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("setKeepScreenOn failed: " + e.getMessage());
+        }
+    }
 
     @PluginMethod
     public void exitApp(PluginCall call) {
