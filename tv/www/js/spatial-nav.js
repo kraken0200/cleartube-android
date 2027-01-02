@@ -6,6 +6,7 @@
 let currentEl = null;
 let lastMeta = null;
 let recoverScheduled = false;
+let skipNextEnterKeyup = false;
 
 const MATCH_DATA_ATTRS = [
   'data-feat-sub', 'data-feat-ch', 'data-sub-ch', 'data-open-pl', 'data-mt',
@@ -243,6 +244,28 @@ export function moveFocus(dir) {
   return false;
 }
 
+function isImeSubmitKey(e) {
+  return (
+    e.key === 'Enter' || e.key === 'NumpadEnter' ||
+    e.key === 'Search' || e.key === 'Go' || e.key === 'Send' || e.key === 'Done' ||
+    e.keyCode === 13 || e.keyCode === 66 || e.keyCode === 84
+  );
+}
+
+function triggerImeSubmit(input, hideNativeKbd) {
+  if (!input) return;
+  const form = input.form;
+  input.dataset.kbdActive = '0';
+  try { input.blur(); } catch {}
+  hideNativeKbd?.();
+  if (!form) return;
+  const now = Date.now();
+  if (form._ctLastSubmit && now - form._ctLastSubmit < 350) return;
+  form._ctLastSubmit = now;
+  if (form.requestSubmit) form.requestSubmit();
+  else form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+}
+
 export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArrow }) {
   const showNativeKbd = () => {
     try { window.Capacitor?.Plugins?.ClearTubeUpdater?.showKeyboard?.(); } catch {}
@@ -288,6 +311,21 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
     const t = e.target;
     if (isTextInput(t)) t.dataset.kbdActive = '0';
   }, true);
+  // Catch Firestick / Google TV soft-keyboard "Search" / "Go" / "Done" button even if keydown is swallowed
+  document.addEventListener('keyup', (e) => {
+    const t = e.target;
+    if (!isImeSubmitKey(e)) return;
+    if (skipNextEnterKeyup) { skipNextEnterKeyup = false; return; }
+    if (isTextInput(t) && t.dataset.kbdActive === '1' && t.form && String(t.value || '').trim()) {
+      triggerImeSubmit(t, hideNativeKbd);
+    }
+  }, true);
+  document.addEventListener('search', (e) => {
+    const t = e.target;
+    if (t && t.tagName === 'INPUT' && t.form && String(t.value || '').trim()) {
+      triggerImeSubmit(t, hideNativeKbd);
+    }
+  }, true);
 
   document.addEventListener('keydown', (e) => {
     const active = document.activeElement;
@@ -318,14 +356,9 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
 
     // While actively typing in Firestick/Google TV IME keyboard, let D-pad & keys go straight to the keyboard!
     if (typing) {
-      if (e.key === 'Enter') {
-        active.dataset.kbdActive = '0';
-        hideNativeKbd();
-        if (active.form) {
-          e.preventDefault();
-          if (active.form.requestSubmit) active.form.requestSubmit();
-          else active.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
-        }
+      if (isImeSubmitKey(e)) {
+        e.preventDefault();
+        triggerImeSubmit(active, hideNativeKbd);
       }
       return;
     }
@@ -346,6 +379,7 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
       if (f && f.classList.contains('tv-focusable')) {
         if (isTextInput(f)) {
           e.preventDefault();
+          skipNextEnterKeyup = true;
           f.dataset.kbdActive = '1';
           f.focus();
           f.click();

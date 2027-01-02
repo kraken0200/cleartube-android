@@ -2834,7 +2834,15 @@ function init() {
   document.getElementById('m-search-form').addEventListener('submit', (e) => {
     e.preventDefault();
     sDrop.classList.remove('open');
+    sInput.blur();
     searchHome(sInput.value);
+  });
+  sInput.addEventListener('search', () => {
+    if (sInput.value.trim()) {
+      sDrop.classList.remove('open');
+      sInput.blur();
+      searchHome(sInput.value);
+    }
   });
   const paintSearchHist = () => {
     const hist = store.searchHistory || [];

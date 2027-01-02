@@ -570,7 +570,7 @@ function renderSearch() {
       </div>
     </section>
     <form class="tv-search-row" id="tv-search-form">
-      <input type="text" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="tv-search-input" placeholder="Search videos, music, or twitch.tv/..." value="${esc(state.searchQuery)}">
+      <input type="search" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="tv-search-input" placeholder="Search videos, music, or twitch.tv/..." value="${esc(state.searchQuery)}">
       <button type="button" class="chip tv-focusable" id="tv-search-kbd" style="height:46px;padding:0 18px">⌨ Keys</button>
       <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Search</button>
     </form>
@@ -893,7 +893,7 @@ function renderMusic() {
         </div>` : ''}
       ${mTab === 'search' ? `
         <form class="tv-search-row" id="tvm-form">
-          <input type="text" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="tvm-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
+          <input type="search" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="tvm-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
           <button type="button" class="chip tv-focusable" id="tvm-kbd" style="height:46px;padding:0 18px">⌨ Keys</button>
           <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Search</button>
         </form>
@@ -1087,7 +1087,7 @@ function renderTwitch() {
       }).join('') || `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}</div>
     ` : `
       <form class="tv-search-row" id="twt-search-form">
-        <input type="text" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="twt-search-inp" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
+        <input type="search" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="twt-search-inp" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
         <button type="button" class="chip tv-focusable" id="twt-search-kbd" style="height:46px;padding:0 18px">⌨ Keys</button>
         <button type="submit" class="chip tw tv-focusable" style="height:46px;padding:0 24px">Find</button>
         ${state.twQuery ? `<button type="button" class="chip tv-focusable" id="twt-clear-btn" style="height:46px">Clear</button>` : ''}
