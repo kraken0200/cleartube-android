@@ -41,6 +41,7 @@ const defaultStore = {
   interests: [],
   ecoMode: false,
   autoBackup: true,
+  autoPlay: true,
   sponsorBlock: true,
   history: [],
   watchProgress: {},
@@ -215,10 +216,11 @@ const state = {
   twSingleSortDone: false,
   watchItem: null,
   watchSource: 'yt', // yt | twitch
+  watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.4.0',
-  localVersionCode: 23,
+  localVersion: '2.5.0',
+  localVersionCode: 24,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -382,6 +384,13 @@ function destroyMedia() {
     saveWatchProgress(state.watchItem.videoId, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
   }
   state.mobileCtl = null;
+  state.watchMini = false;
+  const wp = document.getElementById('pane-watch');
+  if (wp) {
+    wp.classList.remove('m-mini-mode', 'dragging');
+    wp.style.transform = '';
+    wp.style.opacity = '';
+  }
   const v = document.getElementById('w-video');
   const sa = document.getElementById('w-sync-audio');
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
@@ -390,12 +399,61 @@ function destroyMedia() {
   if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} }
 }
 
+function minimizeWatch() {
+  if (!state.watchItem) return;
+  const wp = document.getElementById('pane-watch');
+  if (!wp) return;
+  state.watchMini = true;
+  wp.classList.add('m-mini-mode');
+  wp.style.transform = '';
+  wp.style.opacity = '';
+}
+
+function expandWatch() {
+  if (!state.watchItem) return;
+  const wp = document.getElementById('pane-watch');
+  if (wp) {
+    wp.classList.remove('m-mini-mode', 'dragging');
+    wp.style.transform = '';
+    wp.style.opacity = '';
+  }
+  state.watchMini = false;
+  switchTab('watch', true);
+}
+
+function closeMiniPlayer() {
+  const wp = document.getElementById('pane-watch');
+  destroyMedia();
+  state.watchItem = null;
+  if (wp) wp.innerHTML = '';
+}
+
+function playNextVideo() {
+  if (store.autoPlay === false) return;
+  const curId = state.watchItem?.videoId;
+  const pool = [...(state.homeVideos || []), ...(state.subsFeed || [])].filter((v) => v?.videoId && v.videoId !== curId);
+  if (!pool.length) return;
+  const recent = new Set((store.history || []).slice(0, 4).map((h) => h.videoId));
+  const next = pool.find((v) => !recent.has(v.videoId)) || pool[0];
+  if (!next) return;
+  toast(`Up Next: ${next.title}`);
+  openYtVideo(next.videoId, next.title, next.channel, { keepMini: state.watchMini });
+}
+
 function updateBackBtn() {
   const b = document.getElementById('btn-top-back');
   if (b) b.disabled = state.stack.length === 0;
 }
 
 function switchTab(tab, push = true) {
+  if (state.tab === 'watch' && tab !== 'watch' && state.watchItem) {
+    minimizeWatch();
+  }
+  if (tab === 'watch') {
+    state.watchMini = false;
+    const wp = document.getElementById('pane-watch');
+    if (wp) { wp.classList.remove('m-mini-mode', 'dragging'); wp.style.transform = ''; wp.style.opacity = ''; }
+  }
   if (push && state.tab !== tab) {
     state.stack.push(state.tab);
     if (state.stack.length > 25) state.stack.shift();
@@ -418,7 +476,17 @@ function switchTab(tab, push = true) {
 }
 
 function goBack() {
-  if (state.tab === 'watch') destroyMedia();
+  if (state.tab === 'watch' && state.watchItem) {
+    minimizeWatch();
+    if (state.stack.length) {
+      let prev = state.stack.pop();
+      if (prev === 'watch') prev = 'home';
+      switchTab(prev, false);
+    } else {
+      switchTab('home', false);
+    }
+    return;
+  }
   if (state.stack.length) {
     switchTab(state.stack.pop(), false);
   } else {
@@ -427,7 +495,7 @@ function goBack() {
 }
 
 function goHome() {
-  if (state.tab === 'watch') destroyMedia();
+  if (state.tab === 'watch' && state.watchItem) minimizeWatch();
   document.getElementById('m-suggest-drop')?.classList.remove('open');
   state.homeQuery = '';
   state.homeCat = 'All';
@@ -983,6 +1051,7 @@ async function playMusicTrack(queue, idx) {
     } else musicSkipStreak = 0;
     return;
   }
+  if (state.watchMini) closeMiniPlayer();
   state.musicQueue = queue;
   state.musicIdx = idx;
   state.musicCur = tr;
@@ -1231,10 +1300,17 @@ async function loadMoreTwitch() {
 }
 
 // ---------------- WATCH OVERLAY (YouTube & Twitch + Live DVR!) ----------------
-async function openYtVideo(videoId, title = '', channel = '') {
+async function openYtVideo(videoId, title = '', channel = '', opts = {}) {
+  const keepMini = Boolean(opts?.keepMini);
   destroyMedia();
   document.getElementById('m-audio-el')?.pause();
-  switchTab('watch');
+  document.getElementById('m-mini-music').style.display = 'none';
+  if (keepMini) {
+    state.watchMini = true;
+    document.getElementById('pane-watch')?.classList.add('m-mini-mode');
+  } else {
+    switchTab('watch');
+  }
   const pane = document.getElementById('pane-watch');
   pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button><button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button><span class="m-ad-pill">Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Extracting clean ad-free stream...</div>`;
   pane.querySelector('#w-back').onclick = goBack;
@@ -1583,8 +1659,9 @@ function renderWatch() {
           </div>
         </div>`}
     </div>
-    <div class="m-watch-meta">
+      <div class="m-watch-meta">
       <h2 class="m-watch-title">${esc(s.title)}</h2>
+      <div class="m-mini-sub">${esc(isTw ? s.displayName : s.channel)}</div>
       <div class="m-watch-ch-row">
         <button type="button" class="m-ch-link" id="w-open-ch">${avHtml(s.avatar, isTw ? s.displayName : s.channel, isTw)}</button>
         <div style="flex:1;min-width:0">
@@ -1598,8 +1675,13 @@ function renderWatch() {
           ? `<button type="button" class="m-btn ${isFollowed ? '' : 'tw'}" id="w-follow">${isFollowed ? 'Following ✓' : 'Follow'}</button><button type="button" class="m-btn" id="w-tw-prof">Profile</button>`
           : `<button type="button" class="m-btn ${isSaved ? '' : 'primary'}" id="w-save">${M_ICONS.save}<span>${isSaved ? 'Saved' : 'Watch Later'}</span></button>`}
         ${s.qualities?.length > 1 ? `<select class="m-btn" id="w-q-bar" style="padding:0 12px;height:36px">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>Quality: ${esc(q.label)}</option>`).join('')}</select>` : ''}
+        ${!isTw && !s.isLive ? `<button type="button" class="m-btn ${store.autoPlay !== false ? 'primary' : ''}" id="w-autoplay">${store.autoPlay !== false ? 'Autoplay ON' : 'Autoplay OFF'}</button>` : ''}
         <button type="button" class="m-btn" id="w-share">${M_ICONS.share}<span>Share</span></button>
       </div>
+    </div>
+    <div class="m-mini-bar-extra">
+      <button type="button" class="m-icon-btn" id="w-mini-play" aria-label="Play/Pause">${M_ICONS.pause}</button>
+      <button type="button" class="m-icon-btn" id="w-mini-close" aria-label="Close Mini Player" style="font-size:1.35rem;font-weight:700">×</button>
     </div>
     ${!isTw ? `
       <div class="m-desc-box">
@@ -1648,6 +1730,62 @@ function renderWatch() {
     e.currentTarget.classList.toggle('subbed', now);
     e.currentTarget.textContent = now ? 'Subscribed ✓' : 'Subscribe';
   });
+  pane.querySelector('#w-autoplay')?.addEventListener('click', (e) => {
+    store.autoPlay = store.autoPlay === false;
+    saveStore();
+    e.currentTarget.classList.toggle('primary', store.autoPlay !== false);
+    e.currentTarget.textContent = store.autoPlay !== false ? 'Autoplay ON' : 'Autoplay OFF';
+    toast(store.autoPlay !== false ? 'Continuous Play ON' : 'Continuous Play OFF');
+  });
+  pane.querySelector('#w-mini-close')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeMiniPlayer();
+  });
+  pane.querySelector('#w-mini-play')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.mobileCtl?.toggle?.();
+  });
+  // Tap mini-player to expand, OR swipe left/right/down to dismiss & stop!
+  if (!pane.dataset.miniBound) {
+    pane.dataset.miniBound = '1';
+    let sx = 0, sy = 0, dx = 0, dy = 0, dragging = false;
+    pane.addEventListener('pointerdown', (e) => {
+      if (!pane.classList.contains('m-mini-mode')) return;
+      if (e.target.closest('#w-mini-play, #w-mini-close')) return;
+      dragging = true; sx = e.clientX; sy = e.clientY; dx = 0; dy = 0;
+      pane.classList.add('dragging');
+    });
+    pane.addEventListener('pointermove', (e) => {
+      if (!dragging || !pane.classList.contains('m-mini-mode')) return;
+      dx = e.clientX - sx;
+      dy = Math.max(0, e.clientY - sy);
+      if (Math.abs(dx) > 8 || dy > 8) {
+        const dist = Math.hypot(dx, dy);
+        pane.style.transform = `translate(${dx}px, ${dy}px)`;
+        pane.style.opacity = String(Math.max(0.2, 1 - dist / 220));
+      }
+    });
+    const endMiniDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      pane.classList.remove('dragging');
+      if (!pane.classList.contains('m-mini-mode')) return;
+      if (Math.abs(dx) > 95 || dy > 65) {
+        pane.style.transform = `translate(${dx < 0 ? -360 : dx > 0 ? 360 : 0}px, ${dy > 65 ? 160 : 0}px)`;
+        pane.style.opacity = '0';
+        setTimeout(() => closeMiniPlayer(), 180);
+      } else if (Math.abs(dx) < 10 && dy < 10) {
+        pane.style.transform = '';
+        pane.style.opacity = '';
+        expandWatch();
+      } else {
+        pane.style.transform = '';
+        pane.style.opacity = '';
+      }
+    };
+    pane.addEventListener('pointerup', endMiniDrag);
+    pane.addEventListener('pointercancel', endMiniDrag);
+  }
   pane.querySelector('#w-share')?.addEventListener('click', () => {
     const url = isTw ? `https://www.twitch.tv/${s.login}` : `https://www.youtube.com/watch?v=${s.videoId}`;
     navigator.clipboard?.writeText(url).catch(() => {});
@@ -1713,6 +1851,8 @@ function renderWatch() {
   const sync = () => {
     const pb = document.getElementById('w-play');
     if (pb) pb.innerHTML = paused ? M_ICONS.play : M_ICONS.pause;
+    const mpb = document.getElementById('w-mini-play');
+    if (mpb) mpb.innerHTML = paused ? M_ICONS.play : M_ICONS.pause;
     const cpb = document.getElementById('w-center-play');
     if (cpb) cpb.innerHTML = paused ? M_ICONS.play : M_ICONS.pause;
     const fill = document.getElementById('w-fill');
@@ -1767,6 +1907,7 @@ function renderWatch() {
       setTimeout(sendListen, 1500);
     });
     if (mobileJsApiMsg) window.removeEventListener('message', mobileJsApiMsg);
+    let endedFired = false;
     mobileJsApiMsg = (ev) => {
       if (!ev?.data) return;
       let msg = null;
@@ -1777,6 +1918,10 @@ function renderWatch() {
         if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) totalDur = msg.info.duration;
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
+          if (msg.info.playerState === 0 && !endedFired && !s.isLive) {
+            endedFired = true;
+            setTimeout(() => playNextVideo(), 450);
+          }
         }
         if (typeof msg.info.muted === 'boolean') muted = msg.info.muted;
         sync();
@@ -1903,6 +2048,9 @@ function renderWatch() {
       paused = true; sync();
       clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); centerEl?.classList.remove('hidden');
       if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+    });
+    video.addEventListener('ended', () => {
+      if (!isTw && !s.isLive) setTimeout(() => playNextVideo(), 450);
     });
     ctl = {
       getTime: () => video.currentTime || 0,
@@ -2280,6 +2428,10 @@ function renderSettings() {
         <span>Show Shorts on Home</span>
         <button type="button" class="m-pill-btn ${store.showHomeShorts === true ? 'primary' : ''}" id="set-home-shorts">${store.showHomeShorts === true ? 'ON' : 'OFF'}</button>
       </div>
+      <div class="m-sec-head" style="margin:2px 0 0">
+        <span>Continuous Play (Autoplay)</span>
+        <button type="button" class="m-pill-btn ${store.autoPlay !== false ? 'primary' : ''}" id="set-autoplay">${store.autoPlay !== false ? 'ON' : 'OFF'}</button>
+      </div>
     </div>
 
     <div class="m-set-card">
@@ -2365,6 +2517,11 @@ function renderSettings() {
     saveStore(); renderSettings();
     toast(store.showHomeShorts ? 'Shorts ON for Home' : 'Shorts hidden from Home');
     loadHome(state.homeCat || 'All');
+  });
+  pane.querySelector('#set-autoplay')?.addEventListener('click', () => {
+    store.autoPlay = store.autoPlay === false;
+    saveStore(); renderSettings();
+    toast(store.autoPlay !== false ? 'Continuous Play ON' : 'Continuous Play OFF');
   });
   pane.querySelectorAll('[data-int]').forEach((b) => b.onclick = () => {
     const t = b.dataset.int;

@@ -186,6 +186,96 @@ html, body {
 .m-pane.active { display: block; }
 #pane-watch { padding: 0 0 28px; }
 
+/* Floating Swipe-to-Close Mini-Player (Mobile & Tablet — keeps video alive with zero reload!) */
+#pane-watch.m-mini-mode {
+  display: flex !important;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  position: fixed;
+  left: calc(10px + var(--safe-left));
+  right: calc(10px + var(--safe-right));
+  bottom: calc(64px + var(--safe-bottom));
+  height: 70px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--ct-surface-2);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  z-index: 55;
+  overflow: hidden;
+  touch-action: pan-y;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+#pane-watch.m-mini-mode.dragging { transition: none; }
+#pane-watch.m-mini-mode .m-player-nav,
+#pane-watch.m-mini-mode .m-watch-actions,
+#pane-watch.m-mini-mode .m-desc-box,
+#pane-watch.m-mini-mode .m-bio-box,
+#pane-watch.m-mini-mode .m-chat-box,
+#pane-watch.m-mini-mode #w-comments-wrap,
+#pane-watch.m-mini-mode #w-comments-head,
+#pane-watch.m-mini-mode .m-sec-head,
+#pane-watch.m-mini-mode .m-grid,
+#pane-watch.m-mini-mode .m-watch-ch-row,
+#pane-watch.m-mini-mode .m-player-controls,
+#pane-watch.m-mini-mode .m-center-play,
+#pane-watch.m-mini-mode .m-seek-flash,
+#pane-watch.m-mini-mode > div[style*="padding:0 12px"] { display: none !important; }
+#pane-watch.m-mini-mode .m-player-box {
+  width: 104px;
+  min-width: 104px;
+  height: 58px;
+  aspect-ratio: 16 / 9;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+#pane-watch.m-mini-mode .m-watch-meta {
+  flex: 1;
+  min-width: 0;
+  padding: 0 2px;
+  background: transparent;
+  border-bottom: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#pane-watch.m-mini-mode .m-watch-title {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.m-mini-bar-extra {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+#pane-watch.m-mini-mode .m-mini-bar-extra { display: flex; }
+.m-mini-sub {
+  display: none;
+  font-size: 0.68rem;
+  color: var(--ct-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+#pane-watch.m-mini-mode .m-mini-sub { display: block; }
+@media (min-width: 768px) {
+  #pane-watch.m-mini-mode {
+    left: auto;
+    right: 20px;
+    bottom: 20px;
+    width: 360px;
+    height: 78px;
+  }
+  #pane-watch.m-mini-mode .m-player-box { width: 118px; min-width: 118px; height: 66px; }
+}
+
 /* Hero & Banners */
 .m-hero {
   padding: 14px 16px;
