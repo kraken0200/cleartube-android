@@ -255,8 +255,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.6',
-  localVersionCode: 34,
+  localVersion: '2.6.7',
+  localVersionCode: 35,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -425,6 +425,12 @@ function saveWatchProgress(videoId, curTime, dur) {
   saveStore();
 }
 
+function getProgressKey(item, source = state.watchSource) {
+  if (!item || item.isLive) return '';
+  if (source === 'twitch') return item.isVod && item.vodId ? `twvod:${item.vodId}` : '';
+  return item.videoId || '';
+}
+
 function getSavedResumeTime(videoId) {
   const p = store.watchProgress?.[videoId];
   if (!p || !p.time || p.time < 5) return 0;
@@ -432,12 +438,22 @@ function getSavedResumeTime(videoId) {
   return p.time;
 }
 
+function resumeOverlayHtml(id) {
+  if (!id) return '';
+  const p = store.watchProgress?.[id];
+  const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+  const resume = getSavedResumeTime(id);
+  if (!resume && pct <= 0) return '';
+  return `${resume ? `<span class="m-badge" style="left:8px;right:auto;background:rgba(220,38,38,0.9)">Resume ${fmtTime(resume)}</span>` : ''}${pct > 0 ? `<div class="m-prog-track"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}`;
+}
+
 let mobileJsApiMsg = null;
 function destroyMedia() {
   if (mobileJsApiMsg) { window.removeEventListener('message', mobileJsApiMsg); mobileJsApiMsg = null; }
   const ctl = state.mobileCtl;
-  if (ctl && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
-    saveWatchProgress(state.watchItem.videoId, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
+  const progKey = getProgressKey(state.watchItem, state.watchSource);
+  if (ctl && progKey && ctl.getTime() >= 3) {
+    saveWatchProgress(progKey, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
   }
   state.mobileCtl = null;
   state.watchMini = false;
@@ -605,6 +621,7 @@ function renderHome() {
         <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}">
           <div class="m-thumb">
             <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+            ${resumeOverlayHtml(v.videoId)}
             ${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}
           </div>
           <div class="m-card-info">
@@ -795,7 +812,7 @@ function renderChannel() {
     </section>
     ${ch.items.length ? `<div class="m-grid">${ch.items.map((v) => `
       <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(ch.name)}">
-        <div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div>
+        <div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${resumeOverlayHtml(v.videoId)}${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div>
         <div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${[v.views, v.age].filter(Boolean).map(esc).join(' · ')}</div></div></div>
       </article>`).join('')}</div>` : `<div class="m-loading">No items on this tab.</div>`}
   `;
@@ -1579,7 +1596,12 @@ async function openTwitchChannel(login) {
           <div class="m-thumb"><img src="${esc(ch.stream.thumbnail)}" alt=""><span class="m-badge live">LIVE</span></div>
           <div class="m-card-info"><div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(ch.stream.title)}</h3><div class="m-card-meta">${[ch.stream.game, ch.stream.viewersText].filter(Boolean).map(esc).join(' · ')}</div></div><button type="button" class="m-btn tw">Watch Live</button></div>
         </article>` : ''}
-      ${ch.vods.length ? `<div class="m-sec-head"><span>Past Streams / VODs (${ch.vods.length})</span></div><div class="m-grid">${ch.vods.map((v) => `<article class="m-card" data-tw-vod="${esc(v.id)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><span class="m-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.88)">VOD</span>${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${esc(v.views)} · Tap to watch ad-free</div></div></div></article>`).join('')}</div>` : `<div class="m-card-meta" style="padding:12px 0">No saved past streams available for this channel.</div>`}
+      ${ch.vods.length ? `<div class="m-sec-head"><span>Past Streams / VODs (${ch.vods.length})</span></div><div class="m-grid">${ch.vods.map((v) => {
+        const vp = store.watchProgress?.[`twvod:${v.id}`];
+        const vpct = vp?.duration > 0 ? Math.min(100, Math.round((vp.time / vp.duration) * 100)) : 0;
+        const vres = getSavedResumeTime(`twvod:${v.id}`);
+        return `<article class="m-card" data-tw-vod="${esc(v.id)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><span class="m-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.88)">${vres ? `Resume ${fmtTime(vres)}` : 'VOD'}</span>${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}${vpct > 0 ? `<div class="m-prog-track"><div class="m-prog-fill" style="width:${vpct}%"></div></div>` : ''}</div><div class="m-card-info"><div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${esc(v.views)} · Tap to watch ad-free</div></div></div></article>`;
+      }).join('')}</div>` : `<div class="m-card-meta" style="padding:12px 0">No saved past streams available for this channel.</div>`}
     `;
     hideBrokenImgs(pane);
     pane.querySelector('#tch-back').onclick = goBack;
@@ -1626,6 +1648,7 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
 
   try {
     const stream = await twitchGetVod(vodIdOrUrl, fallback);
+    stream.resumeSec = getSavedResumeTime(`twvod:${stream.vodId}`);
     state.watchItem = stream;
     state.watchSource = 'twitch';
     const qList = stream.qualities || [];
@@ -2017,6 +2040,7 @@ function renderWatch() {
     });
     if (mobileJsApiMsg) window.removeEventListener('message', mobileJsApiMsg);
     let endedFired = false;
+    let jsapiResumed = !(s.resumeSec > 2);
     mobileJsApiMsg = (ev) => {
       if (!ev?.data) return;
       let msg = null;
@@ -2028,8 +2052,14 @@ function renderWatch() {
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
+          if (msg.info.playerState === 1 && !jsapiResumed && s.resumeSec > 2) {
+            if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
+            jsapiResumed = true;
+            toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+          }
           if (msg.info.playerState === 0 && !endedFired && !s.isLive) {
             endedFired = true;
+            if (s.videoId && store.watchProgress?.[s.videoId]) { delete store.watchProgress[s.videoId]; saveStore(); }
             setTimeout(() => playNextVideo(), 450);
           }
         }
@@ -2041,7 +2071,7 @@ function renderWatch() {
         }
         if (typeof msg.info.muted === 'boolean') muted = msg.info.muted;
         sync();
-        if (!s.isLive && Date.now() - lastSavedAt > 4000 && curTime > 3) {
+        if (!s.isLive && jsapiResumed && Date.now() - lastSavedAt > 4000 && curTime > 3) {
           lastSavedAt = Date.now();
           saveWatchProgress(s.videoId, curTime, totalDur);
         }
@@ -2201,30 +2231,41 @@ function renderWatch() {
         toast('Could not play this Twitch video — try another quality.');
       }
     });
-    if (!isTw && !s.isLive && s.resumeSec > 0) {
+    const progKey = getProgressKey(s, state.watchSource);
+    let directResumed = !(progKey && s.resumeSec > 2);
+    let resumeToastShown = false;
+    if (progKey && s.resumeSec > 2) {
       const applyResume = () => {
-        try { video.currentTime = s.resumeSec; toast(`Resumed at ${fmtTime(s.resumeSec)}`); } catch {}
+        if (video.currentTime < s.resumeSec - 2) {
+          try {
+            video.currentTime = s.resumeSec;
+            if (!resumeToastShown) { resumeToastShown = true; toast(`Resumed at ${fmtTime(s.resumeSec)}`); }
+          } catch {}
+        }
+        if (video.currentTime >= s.resumeSec - 2) directResumed = true;
       };
       if (video.readyState >= 1) applyResume();
-      else video.addEventListener('loadedmetadata', applyResume, { once: true });
+      video.addEventListener('loadedmetadata', applyResume);
+      video.addEventListener('canplay', applyResume, { once: true });
     }
     video.addEventListener('timeupdate', () => {
       curTime = video.currentTime;
       totalDur = video.duration || s.durationSec || totalDur;
       paused = video.paused;
       sync();
-      if (!isTw && !s.isLive && Date.now() - lastSavedAt > 4000) {
+      if (progKey && directResumed && Date.now() - lastSavedAt > 4000 && curTime > 3) {
         lastSavedAt = Date.now();
-        saveWatchProgress(s.videoId, curTime, totalDur);
+        saveWatchProgress(progKey, curTime, totalDur);
       }
     });
     video.addEventListener('play', () => { paused = false; sync(); bumpCtrls(); });
     video.addEventListener('pause', () => {
       paused = true; sync();
       clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); centerEl?.classList.remove('hidden');
-      if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+      if (progKey && directResumed && video.currentTime > 3) saveWatchProgress(progKey, video.currentTime, video.duration || s.durationSec || 0);
     });
     video.addEventListener('ended', () => {
+      if (progKey && store.watchProgress?.[progKey]) { delete store.watchProgress[progKey]; saveStore(); }
       if (!isTw && !s.isLive) setTimeout(() => playNextVideo(), 450);
     });
     ctl = {
@@ -2413,7 +2454,7 @@ async function loadMoreSubsFeed() {
       const grid = document.getElementById('sub-feed-grid');
       if (grid) {
         const tmp = document.createElement('div');
-        tmp.innerHTML = res.items.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${v.age ? ` · ${esc(v.age)}` : ''}</div></div></div></article>`).join('');
+        tmp.innerHTML = res.items.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${resumeOverlayHtml(v.videoId)}${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${v.age ? ` · ${esc(v.age)}` : ''}</div></div></div></article>`).join('');
         while (tmp.firstElementChild) grid.appendChild(tmp.firstElementChild);
         hideBrokenImgs(grid);
         grid.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh));
@@ -2477,7 +2518,7 @@ function renderSubscriptions() {
       <button type="submit" class="m-pill-btn primary" style="height:26px">Subscribe</button>
     </form>
     ${sp.showChips !== false ? (subs.length ? `<div class="m-sub-strip">${subs.map((s) => `<button type="button" class="m-sub-avatar-btn" data-sub-ch="${esc(s.channelId)}" title="${esc(s.name)}"><span class="m-sub-ring">${esc((s.name || 'C').trim().charAt(0).toUpperCase())}${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy" decoding="async">` : ''}</span><span class="m-sub-name">${esc(s.name)}</span></button>`).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:10px">Subscribe to any YouTuber, or import Google Takeout CSV / FreeTube .db / .json / OPML above.</div>`) : ''}
-    ${state.subsFeedLoading && !feed.length ? `<div class="m-loading"><div class="m-spinner"></div>Refreshing latest uploads...</div>` : feed.length ? `<div class="m-sec-head"><span>${state.subsFeedLoading ? 'Refreshing...' : 'Latest Uploads'} (${feed.length})</span></div><div class="m-grid ${sp.layout === 'list' ? 'm-subs-list' : ''}" id="sub-feed-grid" style="margin-bottom:14px">${feed.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${v.age ? ` · ${esc(v.age)}` : ''}</div></div></div></article>`).join('')}</div><div id="sub-more-wrap" style="text-align:center;padding:12px 0 22px">${(state.subsCursors || []).length ? `<button type="button" class="m-pill-btn" id="sub-more-btn">Load Older Videos</button><div id="sub-sentinel" style="height:2px"></div>` : `<span class="m-card-meta">Showing ${feed.length} videos</span>`}</div>` : ''}
+    ${state.subsFeedLoading && !feed.length ? `<div class="m-loading"><div class="m-spinner"></div>Refreshing latest uploads...</div>` : feed.length ? `<div class="m-sec-head"><span>${state.subsFeedLoading ? 'Refreshing...' : 'Latest Uploads'} (${feed.length})</span></div><div class="m-grid ${sp.layout === 'list' ? 'm-subs-list' : ''}" id="sub-feed-grid" style="margin-bottom:14px">${feed.map((v) => `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${resumeOverlayHtml(v.videoId)}${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div><div class="m-card-info"><div style="min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(v.channel)}${v.age ? ` · ${esc(v.age)}` : ''}</div></div></div></article>`).join('')}</div><div id="sub-more-wrap" style="text-align:center;padding:12px 0 22px">${(state.subsCursors || []).length ? `<button type="button" class="m-pill-btn" id="sub-more-btn">Load Older Videos</button><div id="sub-sentinel" style="height:2px"></div>` : `<span class="m-card-meta">Showing ${feed.length} videos</span>`}</div>` : ''}
   `;
   const saveSP = (patch) => { store.subPrefs = { ...sp, ...patch }; saveStore(); renderSubscriptions(); };
   pane.querySelector('#sub-load-feed')?.addEventListener('click', loadSubsFeed);
@@ -3009,9 +3050,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.6',
+  version: '2.6.7',
   headline: "What's New in ClearTube",
   added: [
+    'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs (not just Watch History)',
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
     'Auto update check every time you open with an Update Now / Later popup',
     'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right when opening the app',

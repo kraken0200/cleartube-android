@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.6', localVersionCode: 35, latestVersion: '',
+  localVersion: '2.3.7', localVersionCode: 36, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -403,6 +403,7 @@ function ytCardHtml(v) {
         <div class="thumb">
           <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
           <div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>
+          ${tvResumeOverlayHtml(v.videoId)}
           ${v.duration ? `<span class="thumb-badge ${v.isLive ? 'live-pill' : ''}">${esc(v.duration)}</span>` : ''}
         </div>
         <div class="video-info">
@@ -732,6 +733,7 @@ function renderChannel() {
         <div class="thumb">
           <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
           <div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div>
+          ${tvResumeOverlayHtml(v.videoId)}
           ${v.duration ? `<span class="thumb-badge ${v.isLive ? 'live-pill' : ''}">${esc(v.duration)}</span>` : ''}
         </div>
         <div class="video-info">
@@ -1219,11 +1221,26 @@ function saveWatchProgress(videoId, curTime, dur) {
   saveStore();
 }
 
+function getProgressKey(item, source = state.watchSource) {
+  if (!item || item.isLive) return '';
+  if (source === 'twitch') return item.isVod && item.vodId ? `twvod:${item.vodId}` : '';
+  return item.videoId || '';
+}
+
 function getSavedResumeTime(videoId) {
   const p = store.watchProgress?.[videoId];
   if (!p || !p.time || p.time < 5) return 0;
   if (p.duration > 0 && p.time >= Math.max(p.duration - 10, p.duration * 0.95)) return 0;
   return p.time;
+}
+
+function tvResumeOverlayHtml(id) {
+  if (!id) return '';
+  const p = store.watchProgress?.[id];
+  const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+  const resume = getSavedResumeTime(id);
+  if (!resume && pct <= 0) return '';
+  return `${resume ? `<span class="thumb-badge" style="left:8px;right:auto;background:rgba(220,38,38,0.9)">Resume ${fmtTime(resume)}</span>` : ''}${pct > 0 ? `<div class="tv-prog-track"><div class="tv-prog-fill" style="width:${pct}%"></div></div>` : ''}`;
 }
 
 let lastExitTapAt = 0;
@@ -1232,8 +1249,9 @@ function destroyWatchMedia() {
   clearTimeout(hudTimer);
   if (jsApiMsgHandler) { window.removeEventListener('message', jsApiMsgHandler); jsApiMsgHandler = null; }
   const ctl = state.playerCtl;
-  if (ctl && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
-    saveWatchProgress(state.watchItem.videoId, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
+  const progKey = getProgressKey(state.watchItem, state.watchSource);
+  if (ctl && progKey && ctl.getTime() >= 3) {
+    saveWatchProgress(progKey, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
   }
   state.playerCtl = null;
   state.scrubPreview = null;
@@ -1355,7 +1373,12 @@ async function openTwitchChannel(login) {
           <div class="thumb"><img src="${esc(ch.stream.thumbnail)}" alt=""><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge live-pill">LIVE</span></div>
           <div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(ch.stream.title)}</h3><div class="video-meta">${[ch.stream.game, ch.stream.viewersText].filter(Boolean).map(esc).join(' · ')}</div></div></div>
         </button>` : ''}
-      ${ch.vods.length ? `<div class="tv-sec-title">Past Streams / VODs (${ch.vods.length})</div><div class="video-grid">${ch.vods.map((v) => `<button type="button" class="video-card tw-card tv-focusable" data-tw-vod="${esc(v.id)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}"><div class="thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.88)">VOD</span>${v.duration ? `<span class="thumb-badge">${esc(v.duration)}</span>` : ''}</div><div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.views)} · Watch ad-free</div></div></div></button>`).join('')}</div>` : `<div style="color:var(--ct-text-dim);padding:12px 0">No saved past streams available for this channel.</div>`}
+      ${ch.vods.length ? `<div class="tv-sec-title">Past Streams / VODs (${ch.vods.length})</div><div class="video-grid">${ch.vods.map((v) => {
+        const vp = store.watchProgress?.[`twvod:${v.id}`];
+        const vpct = vp?.duration > 0 ? Math.min(100, Math.round((vp.time / vp.duration) * 100)) : 0;
+        const vres = getSavedResumeTime(`twvod:${v.id}`);
+        return `<button type="button" class="video-card tw-card tv-focusable" data-tw-vod="${esc(v.id)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}"><div class="thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.88)">${vres ? `Resume ${fmtTime(vres)}` : 'VOD'}</span>${v.duration ? `<span class="thumb-badge">${esc(v.duration)}</span>` : ''}${vpct > 0 ? `<div class="tv-prog-track"><div class="tv-prog-fill" style="width:${vpct}%"></div></div>` : ''}</div><div class="video-info"><div style="min-width:0;flex:1"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.views)} · Watch ad-free</div></div></div></button>`;
+      }).join('')}</div>` : `<div style="color:var(--ct-text-dim);padding:12px 0">No saved past streams available for this channel.</div>`}
     `;
     hideBrokenImgs(pane);
     pane.querySelector('#tvtch-back').onclick = goBackTab;
@@ -1398,7 +1421,9 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
   ov.innerHTML = `<div class="tv-player-area" style="display:flex;align-items:center;justify-content:center"><div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free past stream...</div></div>`;
   try {
-    state.watchItem = await twitchGetVod(vodIdOrUrl, fallback);
+    const vodItem = await twitchGetVod(vodIdOrUrl, fallback);
+    vodItem.resumeSec = getSavedResumeTime(`twvod:${vodItem.vodId}`);
+    state.watchItem = vodItem;
     state.watchQIdx = 0; state.adsStripped = 0; renderWatch();
   } catch (e) {
     ov.innerHTML = `<div class="tv-player-area" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center"><div style="font-size:1.1rem;font-weight:700">Could not load this past stream</div><div style="color:var(--ct-text-muted);max-width:520px">${esc(e?.message || 'VOD unavailable')}</div><button type="button" class="chip primary tv-focusable" id="tvw-err-back">← Back</button></div>`;
@@ -1736,6 +1761,7 @@ function renderWatch() {
       setTimeout(sendListen, 1500);
     });
     if (jsApiMsgHandler) window.removeEventListener('message', jsApiMsgHandler);
+    let jsapiResumed = !(s.resumeSec > 2);
     jsApiMsgHandler = (ev) => {
       if (!ev?.data) return;
       let msg = null;
@@ -1747,10 +1773,19 @@ function renderWatch() {
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
+          if (msg.info.playerState === 1 && !jsapiResumed && s.resumeSec > 2) {
+            if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
+            jsapiResumed = true;
+            toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+          }
+          if (msg.info.playerState === 0 && !s.isLive && s.videoId && store.watchProgress?.[s.videoId]) {
+            delete store.watchProgress[s.videoId];
+            saveStore();
+          }
         }
         if (typeof msg.info.muted === 'boolean') muted = msg.info.muted;
         syncDom();
-        if (!s.isLive && Date.now() - lastSavedAt > 4000 && curTime > 3) {
+        if (!s.isLive && jsapiResumed && Date.now() - lastSavedAt > 4000 && curTime > 3) {
           lastSavedAt = Date.now();
           saveWatchProgress(s.videoId, curTime, totalDur);
         }
@@ -1882,27 +1917,40 @@ function renderWatch() {
       if (!triedHls && activeQ.isHls && window.Hls?.isSupported()) startHlsJs();
       else toast('Could not play this Twitch video — try another quality.');
     });
-    if (!isTw && !s.isLive && s.resumeSec > 0) {
+    const progKey = getProgressKey(s, state.watchSource);
+    let directResumed = !(progKey && s.resumeSec > 2);
+    let resumeToastShown = false;
+    if (progKey && s.resumeSec > 2) {
       const applyResume = () => {
-        try { video.currentTime = s.resumeSec; toast(`Resumed at ${fmtTime(s.resumeSec)}`); } catch {}
+        if (video.currentTime < s.resumeSec - 2) {
+          try {
+            video.currentTime = s.resumeSec;
+            if (!resumeToastShown) { resumeToastShown = true; toast(`Resumed at ${fmtTime(s.resumeSec)}`); }
+          } catch {}
+        }
+        if (video.currentTime >= s.resumeSec - 2) directResumed = true;
       };
       if (video.readyState >= 1) applyResume();
-      else video.addEventListener('loadedmetadata', applyResume, { once: true });
+      video.addEventListener('loadedmetadata', applyResume);
+      video.addEventListener('canplay', applyResume, { once: true });
     }
     video.addEventListener('timeupdate', () => {
       curTime = video.currentTime;
       totalDur = video.duration || s.durationSec || totalDur;
       paused = video.paused;
       syncDom();
-      if (!isTw && !s.isLive && Date.now() - lastSavedAt > 4000) {
+      if (progKey && directResumed && Date.now() - lastSavedAt > 4000 && curTime > 3) {
         lastSavedAt = Date.now();
-        saveWatchProgress(s.videoId, curTime, totalDur);
+        saveWatchProgress(progKey, curTime, totalDur);
       }
     });
     video.addEventListener('play', () => { paused = false; syncDom(); bumpHud(fakeVid); });
     video.addEventListener('pause', () => {
       paused = true; syncDom(); bumpHud(fakeVid);
-      if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+      if (progKey && directResumed && video.currentTime > 3) saveWatchProgress(progKey, video.currentTime, video.duration || s.durationSec || 0);
+    });
+    video.addEventListener('ended', () => {
+      if (progKey && store.watchProgress?.[progKey]) { delete store.watchProgress[progKey]; saveStore(); }
     });
     ctl = {
       getTime: () => video.currentTime || 0,
@@ -2654,9 +2702,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.6',
+  version: '2.3.7',
   headline: "What's New in ClearTube TV",
   added: [
+    'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs',
     'TV Keep-Awake — stays awake continuously while watching & for 30 min after last remote press',
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
     'Auto update check every time you open with an Update Now / Later popup',
