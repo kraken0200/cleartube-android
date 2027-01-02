@@ -801,6 +801,45 @@ html, body {
   background: #fff;
   box-shadow: 0 0 14px var(--ct-accent);
 }
+/* Clean shield hiding YouTube's "More on YouTube" / "Click to view more" popups inside jsapi mode */
+.tv-jsapi-mask {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.tv-jsapi-mask.paused {
+  opacity: 1;
+  background: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 20%,
+    rgba(0, 0, 0, 0.1) 28%,
+    rgba(0, 0, 0, 0.1) 56%,
+    #000 66%,
+    #000 100%
+  );
+}
+.tv-jsapi-mask.ended {
+  opacity: 1;
+  background: #090a0f;
+}
+.tv-jsapi-top-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 76px;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(to bottom, #000 0%, #000 60%, transparent 100%);
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.tv-jsapi-top-strip.show { opacity: 1; }
+.tv-hud { z-index: 4; }
 .scrub-sponsor { position: absolute; top: 0; bottom: 0; border-radius: 99px; opacity: 0.9; }
 .scrub-fill {
   position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px;

@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.2.0', localVersionCode: 23, latestVersion: '',
+  localVersion: '2.2.1', localVersionCode: 24, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1408,7 +1408,7 @@ function renderWatch() {
   ov.innerHTML = `
     <div class="tv-player-area">
       ${isJsApi
-        ? `<iframe id="tv-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>`
+        ? `<iframe id="tv-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe><div class="tv-jsapi-mask" id="tv-jsapi-mask"></div><div class="tv-jsapi-top-strip show" id="tv-jsapi-top"></div>`
         : s.mode === 'embed'
           ? `<iframe src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen allow="autoplay; encrypted-media"></iframe>`
           : `<video id="tv-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>`}
@@ -1591,6 +1591,23 @@ function renderWatch() {
 
   if (isJsApi) {
     const iframe = document.getElementById('tv-yt-iframe');
+    const maskEl = document.getElementById('tv-jsapi-mask');
+    const topStrip = document.getElementById('tv-jsapi-top');
+    let topStripTimer = null;
+    const flashTopStrip = (ms = 2400) => {
+      if (!topStrip) return;
+      topStrip.classList.add('show');
+      clearTimeout(topStripTimer);
+      topStripTimer = setTimeout(() => { if (!paused) topStrip.classList.remove('show'); }, ms);
+    };
+    const updateMask = (pState) => {
+      if (!maskEl) return;
+      maskEl.classList.toggle('ended', pState === 0);
+      maskEl.classList.toggle('paused', pState === 2 || pState === -1);
+      if (pState === 1) flashTopStrip(1400);
+      else topStrip?.classList.add('show');
+    };
+    flashTopStrip(2800);
     const ytCmd = (func, args = []) => {
       try {
         iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
@@ -1618,6 +1635,7 @@ function renderWatch() {
         if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) totalDur = msg.info.duration;
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
+          updateMask(msg.info.playerState);
         }
         if (typeof msg.info.muted === 'boolean') muted = msg.info.muted;
         syncDom();
@@ -1632,13 +1650,14 @@ function renderWatch() {
       getTime: () => curTime,
       getDuration: () => totalDur,
       isPaused: () => paused,
-      play: () => { ytCmd('playVideo'); paused = false; syncDom(); bumpHud(fakeVid); },
-      pause: () => { ytCmd('pauseVideo'); paused = true; syncDom(); bumpHud(fakeVid); saveWatchProgress(s.videoId, curTime, totalDur); },
+      play: () => { ytCmd('playVideo'); paused = false; updateMask(1); syncDom(); bumpHud(fakeVid); },
+      pause: () => { ytCmd('pauseVideo'); paused = true; updateMask(2); syncDom(); bumpHud(fakeVid); saveWatchProgress(s.videoId, curTime, totalDur); },
       toggle: () => { if (paused) ctl.play(); else ctl.pause(); },
       seekTo: (sec) => {
         const d = Math.max(1, totalDur || s.durationSec || sec + 10);
         curTime = Math.max(0, Math.min(d, sec));
         ytCmd('seekTo', [curTime, true]);
+        flashTopStrip(2200);
         syncDom();
         bumpHud(fakeVid);
       },

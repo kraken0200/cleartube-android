@@ -219,8 +219,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.5.0',
-  localVersionCode: 24,
+  localVersion: '2.5.1',
+  localVersionCode: 25,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -1634,7 +1634,7 @@ function renderWatch() {
     <div class="m-player-box">
       ${s.mode === 'embed' ? `<iframe src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>` : `
         ${isJsApi
-          ? `<iframe id="w-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>`
+          ? `<iframe id="w-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe><div class="m-jsapi-mask" id="w-jsapi-mask"></div><div class="m-jsapi-top-strip show" id="w-jsapi-top"></div>`
           : `<video id="w-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>`}
         <button type="button" class="m-center-play" id="w-center-play" aria-label="Play or Pause">${M_ICONS.pause}</button>
         <div class="m-seek-flash left" id="w-flash-l">« 10s</div>
@@ -1892,6 +1892,23 @@ function renderWatch() {
 
   if (isJsApi) {
     const iframe = document.getElementById('w-yt-iframe');
+    const maskEl = document.getElementById('w-jsapi-mask');
+    const topStrip = document.getElementById('w-jsapi-top');
+    let topStripTimer = null;
+    const flashTopStrip = (ms = 2400) => {
+      if (!topStrip) return;
+      topStrip.classList.add('show');
+      clearTimeout(topStripTimer);
+      topStripTimer = setTimeout(() => { if (!paused) topStrip.classList.remove('show'); }, ms);
+    };
+    const updateMask = (pState) => {
+      if (!maskEl) return;
+      maskEl.classList.toggle('ended', pState === 0);
+      maskEl.classList.toggle('paused', pState === 2 || pState === -1);
+      if (pState === 1) flashTopStrip(1400);
+      else topStrip?.classList.add('show');
+    };
+    flashTopStrip(2800);
     const ytCmd = (func, args = []) => {
       try { iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {}
     };
@@ -1918,10 +1935,17 @@ function renderWatch() {
         if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) totalDur = msg.info.duration;
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
+          updateMask(msg.info.playerState);
           if (msg.info.playerState === 0 && !endedFired && !s.isLive) {
             endedFired = true;
             setTimeout(() => playNextVideo(), 450);
           }
+        }
+        // Switch slightly before YouTube renders end-screen recommendation cards
+        if (!s.isLive && !endedFired && totalDur > 25 && curTime >= totalDur - 1.2 && store.autoPlay !== false) {
+          endedFired = true;
+          updateMask(0);
+          setTimeout(() => playNextVideo(), 200);
         }
         if (typeof msg.info.muted === 'boolean') muted = msg.info.muted;
         sync();
@@ -1935,13 +1959,14 @@ function renderWatch() {
     ctl = {
       getTime: () => curTime,
       getDuration: () => totalDur,
-      play: () => { ytCmd('playVideo'); paused = false; sync(); bumpCtrls(); },
-      pause: () => { ytCmd('pauseVideo'); paused = true; sync(); clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); centerEl?.classList.remove('hidden'); saveWatchProgress(s.videoId, curTime, totalDur); },
+      play: () => { ytCmd('playVideo'); paused = false; updateMask(1); sync(); bumpCtrls(); },
+      pause: () => { ytCmd('pauseVideo'); paused = true; updateMask(2); sync(); clearTimeout(ctrlHideTimer); ctrlEl?.classList.remove('hidden'); centerEl?.classList.remove('hidden'); saveWatchProgress(s.videoId, curTime, totalDur); },
       toggle: () => { if (paused) ctl.play(); else ctl.pause(); },
       seekTo: (sec) => {
         const d = Math.max(1, totalDur || s.durationSec || sec + 10);
         curTime = Math.max(0, Math.min(d, sec));
         ytCmd('seekTo', [curTime, true]);
+        flashTopStrip(2200);
         sync(); bumpCtrls();
       },
       seekBy: (d) => ctl.seekTo(curTime + d),

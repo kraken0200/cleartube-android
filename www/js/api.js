@@ -404,7 +404,7 @@ export function buildJsApiEmbedUrl(videoId, startSec = 0) {
     ? `&origin=${encodeURIComponent(window.location.origin)}`
     : '';
   const start = startSec > 2 ? `&start=${Math.floor(startSec)}` : '';
-  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&modestbranding=1&enablejsapi=1${start}${origin}`;
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1${start}${origin}`;
 }
 
 export async function ytGetStream(videoId) {
