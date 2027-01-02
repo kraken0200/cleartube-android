@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.4', localVersionCode: 33, latestVersion: '',
+  localVersion: '2.3.5', localVersionCode: 34, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -2623,9 +2623,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.4',
+  version: '2.3.5',
   headline: "What's New in ClearTube TV",
   added: [
+    'TV Keep-Awake — stays awake continuously while watching & for 30 min after last remote press',
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
     'Auto update check every time you open with an Update Now / Later popup',
     'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right on startup',
@@ -2636,6 +2637,9 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Clicking Email / Password boxes directly now opens the built-in TV keyboard (no logo jump!)',
+    'Pressing Search / Go / Enter on the keyboard submits search automatically (keeps Search button too)',
+    'D-pad highlight stays on your button instead of jumping back to the top-left ClearTube logo',
     'Hovering over the search bar with the D-pad no longer auto-opens the keyboard — press OK to type',
     'TV Keys keyboard now includes @ / symbols, Shift case toggle, masked password dots & Back support',
     'Hardware Back button steps back one screen and asks to press Back again on Home before exiting',

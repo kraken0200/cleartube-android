@@ -1,6 +1,6 @@
 {
   "name": "cleartube-android",
-  "version": "2.6.4",
+  "version": "2.6.5",
   "description": "ClearTube Mobile — Ad-free YouTube, YouTube Music & Twitch player for Android & iOS.",
   "private": true,
   "scripts": {

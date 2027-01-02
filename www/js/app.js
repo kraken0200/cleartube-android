@@ -255,8 +255,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.4',
-  localVersionCode: 32,
+  localVersion: '2.6.5',
+  localVersionCode: 33,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -2951,7 +2951,7 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.4',
+  version: '2.6.5',
   headline: "What's New in ClearTube",
   added: [
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',

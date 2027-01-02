@@ -1,6 +1,6 @@
 {
   "name": "cleartube-tv",
-  "version": "2.3.4",
+  "version": "2.3.5",
   "description": "ClearTube TV — Remote-friendly, ad-free YouTube, YouTube Music & Twitch for Google TV and Amazon Firestick.",
   "private": true,
   "scripts": {
