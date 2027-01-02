@@ -25,7 +25,11 @@ const M_ICONS = {
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
   save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
   download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
-  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>'
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="2.6" height="14" rx="1"/><polygon points="19 5 9.5 12 19 19 19 5"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 5 14.5 12 5 19 5 5"/><rect x="16.4" y="5" width="2.6" height="14" rx="1"/></svg>',
+  shuffle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
 };
 
 const STORE_KEY = 'ct_mobile_store_v1';
@@ -277,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.15',
-  localVersionCode: 43,
+  localVersion: '2.6.16',
+  localVersionCode: 44,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -408,8 +412,202 @@ let toastTimer = null;
 let sugTimer = null;
 let ctrlHideTimer = null;
 let musicSkipStreak = 0;
+let musicMode = 'audio'; // 'audio' | 'embed'
+let musicIframe = null;
+let musicMsgHandler = null;
+let musicEmbedPaused = true;
+let musicEmbedCur = 0;
+let musicEmbedDur = 0;
+let musicEmbedEndedFired = false;
+let musicPlayToken = 0;
 let sbSegs = [];
 let sbSkipped = new Set();
+
+function sendMusicYtCmd(func, args = []) {
+  try {
+    musicIframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  } catch {}
+}
+
+function isMusicPaused() {
+  if (musicMode === 'embed') return musicEmbedPaused;
+  const audio = document.getElementById('m-audio-el');
+  return !audio || audio.paused;
+}
+
+function getMusicTimeDur() {
+  if (musicMode === 'embed') return { cur: musicEmbedCur || 0, dur: musicEmbedDur || 0 };
+  const audio = document.getElementById('m-audio-el');
+  return { cur: audio?.currentTime || 0, dur: audio?.duration || 0 };
+}
+
+function syncMusicPlayBtns() {
+  const paused = isMusicPaused();
+  const svg = paused ? M_ICONS.play : M_ICONS.pause;
+  const mm = document.getElementById('mm-play');
+  if (mm) mm.innerHTML = svg;
+  const mn = document.getElementById('mn-play');
+  if (mn) mn.innerHTML = svg;
+}
+
+function updateMusicProgressUI(cur, dur) {
+  const f = document.getElementById('m-now-fill');
+  const k = document.getElementById('m-now-knob');
+  const c = document.getElementById('m-now-cur');
+  const d = document.getElementById('m-now-dur');
+  if (dur > 0 && f && k) {
+    const pct = Math.max(0, Math.min(100, (cur / dur) * 100));
+    f.style.width = `${pct}%`;
+    k.style.left = `${pct}%`;
+  }
+  if (c) c.textContent = fmtTime(cur);
+  if (d && dur > 0) d.textContent = fmtTime(dur);
+}
+
+function stopMusicEmbed() {
+  if (musicMsgHandler) {
+    window.removeEventListener('message', musicMsgHandler);
+    musicMsgHandler = null;
+  }
+  if (musicIframe) {
+    try { musicIframe.src = 'about:blank'; } catch {}
+    musicIframe.remove();
+    musicIframe = null;
+  }
+  musicEmbedPaused = true;
+  musicEmbedCur = 0;
+  musicEmbedDur = 0;
+  musicEmbedEndedFired = false;
+}
+
+function pauseAllMusic() {
+  musicPlayToken++;
+  stopMusicEmbed();
+  const audio = document.getElementById('m-audio-el');
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute('src');
+  }
+  syncMusicPlayBtns();
+}
+
+function toggleMusicPlayback() {
+  if (!state.musicCur) return;
+  if (musicMode === 'embed' && musicIframe) {
+    if (musicEmbedPaused) {
+      sendMusicYtCmd('playVideo');
+      musicEmbedPaused = false;
+    } else {
+      sendMusicYtCmd('pauseVideo');
+      musicEmbedPaused = true;
+    }
+    syncMusicPlayBtns();
+    return;
+  }
+  const audio = document.getElementById('m-audio-el');
+  if (!audio) return;
+  if (audio.paused) audio.play().catch(() => startMusicEmbed(state.musicCur, ++musicPlayToken));
+  else audio.pause();
+  syncMusicPlayBtns();
+}
+
+function seekMusicTo(sec) {
+  const { dur } = getMusicTimeDur();
+  if (!(dur > 0)) return;
+  const clamped = Math.max(0, Math.min(dur, sec));
+  if (musicMode === 'embed' && musicIframe) {
+    musicEmbedCur = clamped;
+    sendMusicYtCmd('seekTo', [clamped, true]);
+    updateMusicProgressUI(clamped, dur);
+  } else {
+    const audio = document.getElementById('m-audio-el');
+    if (audio) audio.currentTime = clamped;
+  }
+}
+
+function startMusicEmbed(tr, token) {
+  if (!tr?.videoId || token !== musicPlayToken) return;
+  const audio = document.getElementById('m-audio-el');
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute('src');
+  }
+  stopMusicEmbed();
+  musicMode = 'embed';
+  musicEmbedPaused = false;
+  musicEmbedCur = 0;
+  musicEmbedDur = 0;
+  musicEmbedEndedFired = false;
+  musicSkipStreak = 0;
+
+  const iframe = document.createElement('iframe');
+  iframe.id = 'm-music-iframe';
+  iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  iframe.style.cssText = 'position:fixed;width:1px;height:1px;left:-20px;bottom:0;opacity:0.01;pointer-events:none;border:0;z-index:-1;';
+  iframe.src = buildJsApiEmbedUrl(tr.videoId, 0, false);
+
+  const sendListen = () => {
+    if (iframe !== musicIframe) return;
+    try {
+      iframe.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'ct-music' }), '*');
+      if (!musicEmbedPaused) sendMusicYtCmd('playVideo');
+    } catch {}
+  };
+  iframe.addEventListener('load', () => {
+    sendListen();
+    setTimeout(sendListen, 600);
+    setTimeout(sendListen, 1500);
+  });
+
+  musicMsgHandler = (ev) => {
+    if (!musicIframe || ev.source !== musicIframe.contentWindow || !ev?.data) return;
+    let msg = null;
+    try { msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.event === 'onError' && musicMode === 'embed' && token === musicPlayToken) {
+      if (musicSkipStreak < 3 && state.musicIdx + 1 < state.musicQueue.length) {
+        musicSkipStreak++;
+        document.getElementById('mm-artist').textContent = 'Unavailable — skipping';
+        toast('Skipped unavailable track');
+        setTimeout(() => advanceMusicQueue(false), 450);
+      } else {
+        musicSkipStreak = 0;
+        document.getElementById('mm-artist').textContent = 'Track unavailable';
+        musicEmbedPaused = true;
+        syncMusicPlayBtns();
+      }
+      return;
+    }
+    if (msg.event === 'infoDelivery' && msg.info) {
+      if (Number.isFinite(msg.info.currentTime)) musicEmbedCur = msg.info.currentTime;
+      if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) musicEmbedDur = msg.info.duration;
+      if (typeof msg.info.playerState === 'number') {
+        const ps = msg.info.playerState;
+        if (ps === 1) {
+          musicEmbedPaused = false;
+          musicSkipStreak = 0;
+        } else if (ps === 2 || ps === 0) {
+          musicEmbedPaused = true;
+        }
+        syncMusicPlayBtns();
+        if (ps === 0 && !musicEmbedEndedFired) {
+          musicEmbedEndedFired = true;
+          setTimeout(() => advanceMusicQueue(true), 250);
+        }
+      }
+      updateMusicProgressUI(musicEmbedCur, musicEmbedDur);
+    }
+  };
+  window.addEventListener('message', musicMsgHandler);
+  musicIframe = iframe;
+  document.body.appendChild(iframe);
+
+  const artistEl = document.getElementById('mm-artist');
+  if (artistEl) artistEl.textContent = tr.artist || 'YouTube Music';
+  syncMusicPlayBtns();
+  if (state.tab === 'music') renderMusic();
+}
 
 function toast(msg) {
   const el = document.getElementById('m-toast');
@@ -934,8 +1132,17 @@ async function advanceMusicQueue(fromAuto = false) {
   if (!q.length) return;
   const mode = getMusicEndMode();
   if (fromAuto && mode === 'one') {
-    const audio = document.getElementById('m-audio-el');
-    if (audio) { audio.currentTime = 0; audio.play().catch(() => {}); }
+    if (musicMode === 'embed' && musicIframe) {
+      musicEmbedCur = 0;
+      musicEmbedEndedFired = false;
+      musicEmbedPaused = false;
+      sendMusicYtCmd('seekTo', [0, true]);
+      sendMusicYtCmd('playVideo');
+      syncMusicPlayBtns();
+    } else {
+      const audio = document.getElementById('m-audio-el');
+      if (audio) { audio.currentTime = 0; audio.play().catch(() => {}); }
+    }
     return;
   }
   if (state.musicShuffle && q.length > 1) {
@@ -1058,8 +1265,9 @@ function renderMusic() {
   if (mTab === 'now' && state.musicCur) {
     const cur = state.musicCur;
     const isLiked = likedIds.has(cur.videoId);
-    const dur = audio?.duration || 1;
-    const pct = audio?.duration ? Math.max(0, Math.min(100, (audio.currentTime / dur) * 100)) : 0;
+    const { cur: curSec, dur: rawDur } = getMusicTimeDur();
+    const dur = rawDur || 1;
+    const pct = rawDur ? Math.max(0, Math.min(100, (curSec / dur) * 100)) : 0;
     bodyHtml = `
       <div class="m-now-card">
         <img src="${esc(cur.thumbnail)}" alt="" class="m-now-art">
@@ -1072,14 +1280,14 @@ function renderMusic() {
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:var(--ct-text-dim);margin-bottom:12px">
-          <span id="m-now-cur">${fmtTime(audio?.currentTime || 0)}</span>
-          <span id="m-now-dur">${fmtTime(audio?.duration || 0)}</span>
+          <span id="m-now-cur">${fmtTime(curSec)}</span>
+          <span id="m-now-dur">${fmtTime(rawDur)}</span>
         </div>
         <div class="m-now-ctrls">
-          <button type="button" class="m-icon-btn ${state.musicShuffle ? 'active' : ''}" id="mn-shuf" title="Shuffle">🔀</button>
-          <button type="button" class="m-icon-btn" id="mn-prev" title="Previous">⏮</button>
-          <button type="button" class="m-now-play" id="mn-play">${audio?.paused ? '▶' : '⏸'}</button>
-          <button type="button" class="m-icon-btn" id="mn-next" title="Next">⏭</button>
+          <button type="button" class="m-icon-btn ${state.musicShuffle ? 'active' : ''}" id="mn-shuf" title="Shuffle" aria-label="Shuffle">${M_ICONS.shuffle}</button>
+          <button type="button" class="m-icon-btn" id="mn-prev" title="Previous" aria-label="Previous">${M_ICONS.prev}</button>
+          <button type="button" class="m-now-play" id="mn-play" aria-label="Play/Pause">${isMusicPaused() ? M_ICONS.play : M_ICONS.pause}</button>
+          <button type="button" class="m-icon-btn" id="mn-next" title="Next" aria-label="Next">${M_ICONS.next}</button>
           <button type="button" class="m-icon-btn ${getMusicEndMode() !== 'radio' ? 'active' : ''}" id="mn-rep" title="${musicEndModeLabel()}" style="font-size:0.68rem;width:auto;padding:0 10px;border-radius:999px">${musicEndModeLabel()}</button>
         </div>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">
@@ -1101,7 +1309,7 @@ function renderMusic() {
       bodyHtml = `
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
           <button type="button" class="m-pill-btn" id="mpl-back">← Playlists</button>
-          <button type="button" class="m-pill-btn primary" id="mpl-play-all">▶ Play All</button>
+          <button type="button" class="m-pill-btn primary" id="mpl-play-all">${M_ICONS.play}<span>Play All</span></button>
           <button type="button" class="m-pill-btn" id="mpl-endmode">${musicEndModeLabel()}</button>
           <button type="button" class="m-pill-btn" id="mpl-del">Delete</button>
         </div>
@@ -1276,9 +1484,10 @@ function renderMusic() {
     renderMusic();
   });
   pane.querySelector('#m-now-scrub')?.addEventListener('pointerdown', (ev) => {
-    if (!audio?.duration) return;
+    const { dur } = getMusicTimeDur();
+    if (!(dur > 0)) return;
     const rect = ev.currentTarget.getBoundingClientRect();
-    audio.currentTime = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) * audio.duration;
+    seekMusicTo(Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) * dur);
   });
 }
 
@@ -1307,6 +1516,9 @@ async function playMusicTrack(queue, idx) {
     return;
   }
   if (state.watchMini) closeMiniPlayer();
+  const token = ++musicPlayToken;
+  stopMusicEmbed();
+  musicMode = 'audio';
   state.musicQueue = queue;
   state.musicIdx = idx;
   state.musicCur = tr;
@@ -1318,22 +1530,23 @@ async function playMusicTrack(queue, idx) {
   document.getElementById('mm-title').textContent = tr.title;
   document.getElementById('mm-artist').textContent = 'Loading stream...';
   const audio = document.getElementById('m-audio-el');
+  audio.pause();
+  audio.removeAttribute('src');
   try {
     const url = await ytGetAudioUrl(tr.videoId);
-    if (!url) throw new Error('Audio stream unavailable');
+    if (token !== musicPlayToken) return;
+    if (!url) throw new Error('Direct audio unavailable');
     audio.src = url;
     await audio.play();
+    if (token !== musicPlayToken) { audio.pause(); return; }
     musicSkipStreak = 0;
     document.getElementById('mm-artist').textContent = tr.artist;
-    document.getElementById('mm-play').textContent = '⏸';
+    syncMusicPlayBtns();
     if (state.tab === 'music') renderMusic();
-  } catch (e) {
-    document.getElementById('mm-artist').textContent = 'Unavailable — skipping';
-    toast(`Skipped unavailable track`);
-    if (musicSkipStreak < 3 && idx + 1 < queue.length) {
-      musicSkipStreak++;
-      setTimeout(() => playMusicTrack(queue, idx + 1), 600);
-    } else musicSkipStreak = 0;
+  } catch {
+    if (token !== musicPlayToken) return;
+    // Automatic hidden youtube-nocookie audio bridge when InnerTube blocks direct streams
+    startMusicEmbed(tr, token);
   }
 }
 
@@ -1697,7 +1910,7 @@ async function startOfflineDownload(s) {
 async function openYtVideo(videoId, title = '', channel = '', opts = {}) {
   const keepMini = Boolean(opts?.keepMini);
   destroyMedia();
-  document.getElementById('m-audio-el')?.pause();
+  pauseAllMusic();
   document.getElementById('m-mini-music').style.display = 'none';
   if (keepMini) {
     state.watchMini = true;
@@ -1950,7 +2163,8 @@ async function openTwitchChannel(login) {
 
 async function openTwitchVod(vodIdOrUrl, fallback = {}) {
   destroyMedia();
-  document.getElementById('m-audio-el')?.pause();
+  pauseAllMusic();
+  document.getElementById('m-mini-music').style.display = 'none';
   switchTab('watch');
   const pane = document.getElementById('pane-watch');
   pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">${M_ICONS.back}<span>Back</span></button><button type="button" class="m-pill-btn" id="w-home">${M_ICONS.home}<span>Home</span></button><span class="m-ad-pill">Twitch VOD Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Loading ad-free past stream...</div>`;
@@ -1976,7 +2190,8 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
 
 async function openTwitchStream(loginOrUrl) {
   destroyMedia();
-  document.getElementById('m-audio-el')?.pause();
+  pauseAllMusic();
+  document.getElementById('m-mini-music').style.display = 'none';
   switchTab('watch');
   const pane = document.getElementById('pane-watch');
   pane.innerHTML = `<div class="m-player-nav"><button type="button" class="m-pill-btn" id="w-back">← Back</button><button type="button" class="m-pill-btn" id="w-home">Home</button><span class="m-ad-pill">Twitch Ad-Free</span></div><div class="m-loading"><div class="m-spinner"></div>Connecting to ad-free Twitch stream...</div>`;
@@ -3310,9 +3525,9 @@ function renderSettings() {
 // ---------------- INIT ----------------
 function init() {
   applyTheme();
-  document.getElementById('mm-play').textContent = '⏸';
-  document.getElementById('mm-next').textContent = '⏭';
-  document.getElementById('mm-close').textContent = '×';
+  document.getElementById('mm-play').innerHTML = M_ICONS.pause;
+  document.getElementById('mm-next').innerHTML = M_ICONS.next;
+  document.getElementById('mm-close').innerHTML = M_ICONS.close;
 
   document.getElementById('btn-top-back').onclick = goBack;
   document.getElementById('btn-top-home').onclick = goHome;
@@ -3364,34 +3579,27 @@ function init() {
 
   const audio = document.getElementById('m-audio-el');
   audio.addEventListener('timeupdate', () => {
-    const f = document.getElementById('m-now-fill');
-    const k = document.getElementById('m-now-knob');
-    const c = document.getElementById('m-now-cur');
-    const d = document.getElementById('m-now-dur');
-    if (audio.duration && f && k) {
-      const pct = Math.max(0, Math.min(100, (audio.currentTime / audio.duration) * 100));
-      f.style.width = `${pct}%`;
-      k.style.left = `${pct}%`;
-    }
-    if (c) c.textContent = fmtTime(audio.currentTime);
-    if (d && audio.duration) d.textContent = fmtTime(audio.duration);
+    if (musicMode !== 'audio') return;
+    updateMusicProgressUI(audio.currentTime, audio.duration);
   });
-  audio.addEventListener('ended', () => { advanceMusicQueue(true); });
+  audio.addEventListener('ended', () => { if (musicMode === 'audio') advanceMusicQueue(true); });
+  audio.addEventListener('error', () => {
+    if (musicMode === 'audio' && state.musicCur && audio.getAttribute('src')) {
+      startMusicEmbed(state.musicCur, musicPlayToken);
+    }
+  });
   document.getElementById('mm-open').onclick = () => {
     if (!state.musicCur) return;
     state.musicTab = 'now';
     switchTab('music');
     renderMusic();
   };
-  document.getElementById('mm-play').onclick = () => {
-    const iconTxt = audio.paused ? '⏸' : '▶';
-    if (audio.paused) audio.play().catch(() => {}); else audio.pause();
-    document.getElementById('mm-play').textContent = iconTxt;
-    const mp = document.getElementById('mn-play');
-    if (mp) mp.textContent = iconTxt;
-  };
+  document.getElementById('mm-play').onclick = () => { toggleMusicPlayback(); };
   document.getElementById('mm-next').onclick = () => { advanceMusicQueue(false); };
-  document.getElementById('mm-close').onclick = () => { audio.pause(); document.getElementById('m-mini-music').style.display = 'none'; };
+  document.getElementById('mm-close').onclick = () => {
+    pauseAllMusic();
+    document.getElementById('m-mini-music').style.display = 'none';
+  };
 
   // Save battery & mobile data when app is backgrounded
   document.addEventListener('visibilitychange', () => {
@@ -3432,9 +3640,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.15',
+  version: '2.6.16',
   headline: "What's New in ClearTube",
   added: [
+    'Clean SVG music player controls (Play, Pause, Prev, Next, Shuffle, Close) matching the video player style',
     'Infinite scrolling restored on Home across Mobile, Tablet, iOS, TV & PC — keeps loading fresh videos as you scroll',
     'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
     'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
@@ -3453,6 +3662,7 @@ const WHATS_NEW = {
     '2-tap Clear Watch History button in both Library and Settings'
   ],
   fixed: [
+    'Music playback fixed — songs no longer show "Unavailable — skipping" thanks to an automatic ad-free YouTube audio bridge fallback',
     'Twitch VOD playback fixed on Android & iOS (native HLS bypasses CloudFront CORS + automatic hls.js & lower-quality fallback)',
     'Pressing Search / Go / Enter on the mobile keyboard submits search immediately',
     'YouTube "More on YouTube" & top link popups shielded inside our custom overlay player',

@@ -38,7 +38,9 @@ const ICONS = {
   vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
   mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>',
   rew: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>',
-  fwd: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>'
+  fwd: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/></svg>',
+  prev: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="2.6" height="14" rx="1"/><polygon points="19 5 9.5 12 19 19 19 5"/></svg>',
+  next: '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 5 14.5 12 5 19 5 5"/><rect x="16.4" y="5" width="2.6" height="14" rx="1"/></svg>'
 };
 
 const SB_COLORS = { sponsor: '#22c55e', selfpromo: '#f59e0b', intro: '#06b6d4', outro: '#a855f7' };
@@ -217,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.14', localVersionCode: 43, latestVersion: '',
+  localVersion: '2.3.15', localVersionCode: 44, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -838,13 +840,182 @@ function cycleMusicEndMode() {
   toast(`After last song: ${musicEndModeLabel(next)}`);
   if (state.tab === 'music') renderMusic();
 }
+let tvMusicMode = 'audio'; // 'audio' | 'embed'
+let tvMusicIframe = null;
+let tvMusicMsgHandler = null;
+let tvMusicEmbedPaused = true;
+let tvMusicEmbedCur = 0;
+let tvMusicEmbedDur = 0;
+let tvMusicEmbedEndedFired = false;
+let tvMusicPlayToken = 0;
+let tvMusicSkipStreak = 0;
+
+function sendTvMusicYtCmd(func, args = []) {
+  try {
+    tvMusicIframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  } catch {}
+}
+
+function isTvMusicPaused() {
+  if (tvMusicMode === 'embed') return tvMusicEmbedPaused;
+  const a = document.getElementById('tv-audio-el');
+  return !a || a.paused;
+}
+
+function syncTvMusicPlayBtns() {
+  const btn = document.getElementById('tvm-play');
+  if (!btn) return;
+  const paused = isTvMusicPaused();
+  btn.innerHTML = paused ? `${ICONS.play}<span>Play</span>` : `${ICONS.pause}<span>Pause</span>`;
+}
+
+function stopTvMusicEmbed() {
+  if (tvMusicMsgHandler) {
+    window.removeEventListener('message', tvMusicMsgHandler);
+    tvMusicMsgHandler = null;
+  }
+  if (tvMusicIframe) {
+    try { tvMusicIframe.src = 'about:blank'; } catch {}
+    tvMusicIframe.remove();
+    tvMusicIframe = null;
+  }
+  tvMusicEmbedPaused = true;
+  tvMusicEmbedCur = 0;
+  tvMusicEmbedDur = 0;
+  tvMusicEmbedEndedFired = false;
+}
+
+function pauseAllTvMusic() {
+  tvMusicPlayToken++;
+  stopTvMusicEmbed();
+  const a = document.getElementById('tv-audio-el');
+  if (a) {
+    a.pause();
+    a.removeAttribute('src');
+  }
+  syncTvMusicPlayBtns();
+}
+
+function toggleTvMusicPlayback() {
+  if (!state.musicCur) return;
+  if (tvMusicMode === 'embed' && tvMusicIframe) {
+    if (tvMusicEmbedPaused) {
+      sendTvMusicYtCmd('playVideo');
+      tvMusicEmbedPaused = false;
+    } else {
+      sendTvMusicYtCmd('pauseVideo');
+      tvMusicEmbedPaused = true;
+    }
+    syncTvMusicPlayBtns();
+    window.__ctRefreshKeepAwake?.();
+    return;
+  }
+  const a = document.getElementById('tv-audio-el');
+  if (!a) return;
+  if (a.paused) a.play().catch(() => startTvMusicEmbed(state.musicCur, ++tvMusicPlayToken));
+  else a.pause();
+  syncTvMusicPlayBtns();
+  window.__ctRefreshKeepAwake?.();
+}
+
+function startTvMusicEmbed(tr, token) {
+  if (!tr?.videoId || token !== tvMusicPlayToken) return;
+  const a = document.getElementById('tv-audio-el');
+  if (a) {
+    a.pause();
+    a.removeAttribute('src');
+  }
+  stopTvMusicEmbed();
+  tvMusicMode = 'embed';
+  tvMusicEmbedPaused = false;
+  tvMusicEmbedCur = 0;
+  tvMusicEmbedDur = 0;
+  tvMusicEmbedEndedFired = false;
+  tvMusicSkipStreak = 0;
+
+  const iframe = document.createElement('iframe');
+  iframe.id = 'tv-music-iframe';
+  iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  iframe.style.cssText = 'position:fixed;width:1px;height:1px;left:-20px;bottom:0;opacity:0.01;pointer-events:none;border:0;z-index:-1;';
+  iframe.src = buildJsApiEmbedUrl(tr.videoId, 0, false);
+
+  const sendListen = () => {
+    if (iframe !== tvMusicIframe) return;
+    try {
+      iframe.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'ct-tv-music' }), '*');
+      if (!tvMusicEmbedPaused) sendTvMusicYtCmd('playVideo');
+    } catch {}
+  };
+  iframe.addEventListener('load', () => {
+    sendListen();
+    setTimeout(sendListen, 600);
+    setTimeout(sendListen, 1500);
+  });
+
+  tvMusicMsgHandler = (ev) => {
+    if (!tvMusicIframe || ev.source !== tvMusicIframe.contentWindow || !ev?.data) return;
+    let msg = null;
+    try { msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.event === 'onError' && tvMusicMode === 'embed' && token === tvMusicPlayToken) {
+      if (tvMusicSkipStreak < 3 && state.musicIdx + 1 < state.musicQueue.length) {
+        tvMusicSkipStreak++;
+        toast('Skipped unavailable track');
+        setTimeout(() => advanceTvMusicQueue(false), 450);
+      } else {
+        tvMusicSkipStreak = 0;
+        tvMusicEmbedPaused = true;
+        syncTvMusicPlayBtns();
+        toast('Track unavailable');
+      }
+      return;
+    }
+    if (msg.event === 'infoDelivery' && msg.info) {
+      if (Number.isFinite(msg.info.currentTime)) tvMusicEmbedCur = msg.info.currentTime;
+      if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) tvMusicEmbedDur = msg.info.duration;
+      if (typeof msg.info.playerState === 'number') {
+        const ps = msg.info.playerState;
+        if (ps === 1) {
+          tvMusicEmbedPaused = false;
+          tvMusicSkipStreak = 0;
+        } else if (ps === 2 || ps === 0) {
+          tvMusicEmbedPaused = true;
+        }
+        syncTvMusicPlayBtns();
+        window.__ctRefreshKeepAwake?.();
+        if (ps === 0 && !tvMusicEmbedEndedFired) {
+          tvMusicEmbedEndedFired = true;
+          setTimeout(() => advanceTvMusicQueue(true), 250);
+        }
+      }
+    }
+  };
+  window.addEventListener('message', tvMusicMsgHandler);
+  tvMusicIframe = iframe;
+  document.body.appendChild(iframe);
+  toast(`Playing: ${tr.title}`);
+  syncTvMusicPlayBtns();
+  window.__ctRefreshKeepAwake?.();
+  if (state.tab === 'music') renderMusic();
+}
+
 async function advanceTvMusicQueue(fromAuto = false) {
   const q = state.musicQueue || [];
   if (!q.length) return;
   const mode = getMusicEndMode();
   if (fromAuto && mode === 'one') {
-    const a = document.getElementById('tv-audio-el');
-    if (a) { a.currentTime = 0; a.play().catch(() => {}); }
+    if (tvMusicMode === 'embed' && tvMusicIframe) {
+      tvMusicEmbedCur = 0;
+      tvMusicEmbedEndedFired = false;
+      tvMusicEmbedPaused = false;
+      sendTvMusicYtCmd('seekTo', [0, true]);
+      sendTvMusicYtCmd('playVideo');
+      syncTvMusicPlayBtns();
+    } else {
+      const a = document.getElementById('tv-audio-el');
+      if (a) { a.currentTime = 0; a.play().catch(() => {}); }
+    }
     return;
   }
   if (state.musicIdx + 1 < q.length) {
@@ -964,7 +1135,7 @@ function renderMusic() {
       bodyHtml = `
         <div class="chips-row">
           <button type="button" class="chip tv-focusable" id="tvpl-back">← Playlists</button>
-          <button type="button" class="chip primary tv-focusable" id="tvpl-play-all">▶ Play All</button>
+          <button type="button" class="chip primary tv-focusable" id="tvpl-play-all">${ICONS.play}<span>Play All</span></button>
           <button type="button" class="chip tv-focusable" id="tvpl-endmode">${musicEndModeLabel()}</button>
           <button type="button" class="chip tv-focusable" id="tvpl-del">Delete Playlist</button>
         </div>
@@ -1006,9 +1177,9 @@ function renderMusic() {
             <h2 style="margin:0 0 6px;font-size:1.5rem">${esc(state.musicCur.title)}</h2>
             <div style="font-size:0.95rem;color:var(--ct-text-muted);margin-bottom:16px">${esc(state.musicCur.artist)}</div>
             <div class="chips-row" style="margin-bottom:0">
-              <button type="button" class="chip tv-focusable" id="tvm-prev">⏮ Prev</button>
-              <button type="button" class="chip primary tv-focusable" id="tvm-play">${audio?.paused ? '▶ Play' : '⏸ Pause'}</button>
-              <button type="button" class="chip tv-focusable" id="tvm-next">⏭ Next</button>
+              <button type="button" class="chip tv-focusable" id="tvm-prev">${ICONS.prev}<span>Prev</span></button>
+              <button type="button" class="chip primary tv-focusable" id="tvm-play">${isTvMusicPaused() ? `${ICONS.play}<span>Play</span>` : `${ICONS.pause}<span>Pause</span>`}</button>
+              <button type="button" class="chip tv-focusable" id="tvm-next">${ICONS.next}<span>Next</span></button>
               <button type="button" class="chip tv-focusable" id="tvm-rep">${musicEndModeLabel()}</button>
               <button type="button" class="chip tv-focusable" id="tvm-like">${store.likedSongs.some((s) => s.videoId === state.musicCur.videoId) ? '♥ Liked' : '♡ Like'}</button>
               <button type="button" class="chip tv-focusable" id="tvm-add-pl">+ Add to Playlist</button>
@@ -1101,7 +1272,7 @@ function renderMusic() {
   pane.querySelectorAll('[data-mi]').forEach((b) => b.onclick = () => playMusic(list, Number(b.dataset.mi)));
   pane.querySelectorAll('[data-tvm-addpl]').forEach((b) => b.onclick = () => openAddToPlaylistModal(list[Number(b.dataset.tvmAddpl)]));
   pane.querySelector('#tvm-add-pl')?.addEventListener('click', () => { if (state.musicCur) openAddToPlaylistModal(state.musicCur); });
-  pane.querySelector('#tvm-play')?.addEventListener('click', () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); renderMusic(); });
+  pane.querySelector('#tvm-play')?.addEventListener('click', () => { toggleTvMusicPlayback(); });
   pane.querySelector('#tvm-next')?.addEventListener('click', () => advanceTvMusicQueue(false));
   pane.querySelector('#tvm-rep')?.addEventListener('click', cycleMusicEndMode);
   pane.querySelector('#tvpl-endmode')?.addEventListener('click', cycleMusicEndMode);
@@ -1123,18 +1294,33 @@ async function loadMusic(q, forceSearchTab = true) {
 async function playMusic(queue, idx) {
   const tr = queue[idx]; if (!tr) return;
   if (tr.unavailable) { toast(`"${tr.title}" is ${tr.unavailableReason || 'unavailable'}`); return; }
+  const token = ++tvMusicPlayToken;
+  stopTvMusicEmbed();
+  tvMusicMode = 'audio';
   state.musicQueue = queue; state.musicIdx = idx; state.musicCur = tr; state.musicTab = 'now';
   store.musicHistory = [tr, ...store.musicHistory.filter((h) => h.videoId !== tr.videoId)].slice(0, 60); saveStore();
   document.getElementById('tmp-art').src = tr.thumbnail;
   document.getElementById('tmp-title').textContent = tr.title;
   document.getElementById('tmp-artist').textContent = tr.artist;
   const audio = document.getElementById('tv-audio-el');
+  audio.pause();
+  audio.removeAttribute('src');
+  if (state.tab === 'music') renderMusic();
   try {
     const url = await ytGetAudioUrl(tr.videoId);
+    if (token !== tvMusicPlayToken) return;
     if (!url) throw new Error('Audio unavailable');
-    audio.src = url; await audio.play(); toast(`Playing: ${tr.title}`);
-  } catch (e) { toast(e.message); }
-  if (state.tab === 'music') renderMusic();
+    audio.src = url;
+    await audio.play();
+    if (token !== tvMusicPlayToken) { audio.pause(); return; }
+    tvMusicSkipStreak = 0;
+    toast(`Playing: ${tr.title}`);
+    syncTvMusicPlayBtns();
+    window.__ctRefreshKeepAwake?.();
+  } catch {
+    if (token !== tvMusicPlayToken) return;
+    startTvMusicEmbed(tr, token);
+  }
 }
 
 // ---------------- TWITCH (EXACT DESKTOP CARDS + INFINITE + FOLLOW!) ----------------
@@ -1452,7 +1638,7 @@ function bumpHud(video) {
 
 async function openYtVideo(videoId, title = '', channel = '') {
   lastFocused = getFocused(); destroyWatchMedia();
-  document.getElementById('tv-audio-el')?.pause();
+  pauseAllTvMusic();
   state.watchOpen = true; state.watchSource = 'yt'; state.infoOpen = false;
   window.__ctRefreshKeepAwake?.();
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
@@ -1589,7 +1775,7 @@ async function openTwitchChannel(login) {
 
 async function openTwitchVod(vodIdOrUrl, fallback = {}) {
   lastFocused = getFocused(); destroyWatchMedia();
-  document.getElementById('tv-audio-el')?.pause();
+  pauseAllTvMusic();
   state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = false;
   window.__ctRefreshKeepAwake?.();
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
@@ -1608,7 +1794,7 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
 
 async function openTwitchStream(login) {
   lastFocused = getFocused(); destroyWatchMedia();
-  document.getElementById('tv-audio-el')?.pause();
+  pauseAllTvMusic();
   state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = store.showChat;
   window.__ctRefreshKeepAwake?.();
   const ov = document.getElementById('tv-watch-overlay'); ov.classList.add('open');
@@ -2860,9 +3046,9 @@ function init() {
         else if (k === 'MediaPause') ctl.pause();
         else if (k === 'MediaRewind') ctl.seekBy(-10);
         else if (k === 'MediaFastForward') ctl.seekBy(10);
-      } else if (a && state.musicCur) {
-        if (k === 'MediaPlayPause') a.paused ? a.play() : a.pause();
-        else if (k === 'MediaTrackNext') playMusic(state.musicQueue, (state.musicIdx + 1) % state.musicQueue.length);
+      } else if (state.musicCur) {
+        if (k === 'MediaPlayPause') toggleTvMusicPlayback();
+        else if (k === 'MediaTrackNext') advanceTvMusicQueue(false);
         else if (k === 'MediaTrackPrevious') playMusic(state.musicQueue, (state.musicIdx - 1 + state.musicQueue.length) % state.musicQueue.length);
       }
     }
@@ -2889,6 +3075,7 @@ function init() {
       if (document.getElementById('tv-yt-iframe')) return true;
       return true;
     }
+    if (tvMusicMode === 'embed' && tvMusicIframe && !tvMusicEmbedPaused) return true;
     const a = document.getElementById('tv-audio-el');
     if (a && !a.paused && !a.ended) return true;
     return false;
@@ -2907,7 +3094,13 @@ function init() {
   refreshTvKeepAwake();
   setInterval(refreshTvKeepAwake, 60 * 1000);
 
-  document.getElementById('tv-audio-el')?.addEventListener('ended', () => { advanceTvMusicQueue(true); });
+  const tvAudio = document.getElementById('tv-audio-el');
+  tvAudio?.addEventListener('ended', () => { if (tvMusicMode === 'audio') advanceTvMusicQueue(true); });
+  tvAudio?.addEventListener('error', () => {
+    if (tvMusicMode === 'audio' && state.musicCur && tvAudio.getAttribute('src')) {
+      startTvMusicEmbed(state.musicCur, tvMusicPlayToken);
+    }
+  });
   setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
   setTimeout(() => showTvWhatsNew(false), 1650);
@@ -2930,9 +3123,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.14',
+  version: '2.3.15',
   headline: "What's New in ClearTube TV",
   added: [
+    'Clean SVG music player controls (Play, Pause, Prev, Next) matching the video player style',
     'Infinite scrolling restored on Home — keeps loading fresh videos as you scroll down',
     'Fixed scrolling back up on Twitch pages & profiles (D-pad Up stays inside the page so Following / Back / Follow are always reachable)',
     'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
@@ -2952,6 +3146,7 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Music playback fixed — automatic ad-free YouTube audio bridge fallback whenever direct audio streams are blocked',
     'Clicking Email / Password boxes directly now opens the built-in TV keyboard (no logo jump!)',
     'Pressing Search / Go / Enter on the keyboard submits search automatically (keeps Search button too)',
     'D-pad highlight stays on your button instead of jumping back to the top-left ClearTube logo',

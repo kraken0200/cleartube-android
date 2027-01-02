@@ -238,10 +238,12 @@ html, body {
 /* Chips */
 .chips-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .chip {
+  display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 16px; border-radius: 99px;
   border: 1px solid var(--ct-border); background: var(--ct-surface);
   color: var(--ct-text-muted); font-size: 0.88rem; font-weight: 600;
 }
+.chip svg { width: 16px; height: 16px; flex-shrink: 0; }
 .chip.active { background: var(--ct-text); color: var(--ct-bg); border-color: var(--ct-text); }
 .chip.primary { background: var(--ct-accent); color: #fff; border-color: var(--ct-accent); }
 .chip.tw { background: var(--tw-accent); color: #fff; border-color: var(--tw-accent); }

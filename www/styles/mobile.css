@@ -669,6 +669,7 @@ html, body {
 .m-now-artist { font-size: 0.82rem; color: var(--ct-text-muted); margin-top: 2px; }
 .m-now-ctrls { display: flex; align-items: center; justify-content: center; gap: 14px; }
 .m-now-ctrls .m-icon-btn.active { background: var(--ct-accent-soft); color: var(--ct-accent); }
+.m-pill-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .m-now-play {
   width: 52px;
   height: 52px;
@@ -676,9 +677,12 @@ html, body {
   border: none;
   background: var(--ct-accent);
   color: #fff;
-  font-size: 1.2rem;
-  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
+.m-now-play svg { width: 24px; height: 24px; }
 .m-scrub {
   position: relative;
   height: 30px;
