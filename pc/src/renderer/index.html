@@ -22,7 +22,7 @@
         <div class="brand" id="btn-brand-home" title="ClearTube Home">
           <img src="../../assets/icon.svg" alt="" class="brand-logo" width="22" height="22">
           <span class="brand-name">ClearTube</span>
-          <span class="phase-pill">v2.8.8</span>
+          <span class="phase-pill" id="titlebar-version-pill">v2.8.10</span>
         </div>
         <div class="nav-arrows">
           <button class="icon-btn" id="btn-nav-back" title="Back (Alt+Left)" aria-label="Back"></button>
@@ -117,6 +117,11 @@
             <span class="nav-icon" data-icon="download"></span>
             <span class="nav-label">Downloads</span>
           </button>
+          <button class="nav-item" data-view="updates" id="nav-updates-btn" title="Updates &amp; Auto-Updater">
+            <span class="nav-icon" data-icon="reset"></span>
+            <span class="nav-label">Updates</span>
+            <span class="nav-upd-dot" id="nav-upd-dot" aria-hidden="true"></span>
+          </button>
         </div>
 
         <div class="sidebar-divider"></div>
@@ -156,6 +161,7 @@
           <div class="view-pane" id="pane-history"></div>
           <div class="view-pane" id="pane-playlists"></div>
           <div class="view-pane" id="pane-downloads"></div>
+          <div class="view-pane" id="pane-updates"></div>
         </div>
 
         <button class="zen-exit-pill" id="btn-zen-exit" title="Exit Zen Mode (Esc)">

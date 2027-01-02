@@ -12,6 +12,8 @@ const {
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
+const { spawn } = require('child_process');
 const {
   loadSettings,
   saveSettings,
@@ -32,6 +34,84 @@ const { fetchSponsorSegments, fetchDislikes } = require('./communityApi');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 const isDev = process.argv.includes('--dev');
+const UPDATE_MANIFEST_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/version.json';
+
+function compareSemver(a, b) {
+  const pa = String(a || '0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || '0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+function fetchJsonFollow(url, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 6) return reject(new Error('Too many redirects'));
+    const req = https.get(url, { headers: { 'User-Agent': 'ClearTube-PC-Updater' } }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, url).toString();
+        return resolve(fetchJsonFollow(nextUrl, redirects + 1));
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { raw += chunk; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(raw)); } catch { reject(new Error('Invalid update manifest')); }
+      });
+    });
+    req.setTimeout(12000, () => { req.destroy(new Error('Update check timed out')); });
+    req.on('error', reject);
+  });
+}
+
+function downloadFileFollow(url, destPath, onProgress, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 8) return reject(new Error('Too many redirects'));
+    const req = https.get(url, { headers: { 'User-Agent': 'ClearTube-PC-Updater' } }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, url).toString();
+        return resolve(downloadFileFollow(nextUrl, destPath, onProgress, redirects + 1));
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`Download failed (HTTP ${res.statusCode})`));
+      }
+      const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
+      let received = 0;
+      let lastEmit = 0;
+      const out = fs.createWriteStream(destPath);
+      res.on('data', (chunk) => {
+        received += chunk.length;
+        const now = Date.now();
+        if (onProgress && (now - lastEmit > 120 || received === total)) {
+          lastEmit = now;
+          onProgress({ received, total, pct: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0 });
+        }
+      });
+      res.pipe(out);
+      out.on('finish', () => out.close(() => resolve(destPath)));
+      out.on('error', (err) => {
+        try { fs.unlinkSync(destPath); } catch {}
+        reject(err);
+      });
+    });
+    req.setTimeout(60000, () => { req.destroy(new Error('Download timed out')); });
+    req.on('error', reject);
+  });
+}
+
+let updateInFlight = false;
 let mainWindow = null;
 let tray = null;
 let localStore = null;
@@ -765,14 +845,98 @@ function registerIpc() {
     return { ok, filePath: result.filePath };
   });
 
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
   ipcMain.handle('app:info', () => ({
     name: 'ClearTube',
-    version: '2.8.2',
-    phase: 'v2.8.2 — Twitch Quick Follow, Sidebar List & Infinite Scroll',
+    version: app.getVersion(),
+    phase: `v${app.getVersion()} — ClearTube Desktop`,
     electron: process.versions.electron,
     chrome: process.versions.chrome,
-    platform: process.platform
+    platform: process.platform,
+    isPortable
   }));
+  ipcMain.handle('app:check-update', async () => {
+    const localVersion = app.getVersion();
+    try {
+      const manifest = await fetchJsonFollow(`${UPDATE_MANIFEST_URL}?t=${Date.now()}`);
+      const latestVersion = String(manifest?.pcVersion || localVersion);
+      const hasUpdate = compareSemver(latestVersion, localVersion) > 0;
+      return {
+        ok: true,
+        localVersion,
+        latestVersion,
+        hasUpdate,
+        isPortable,
+        setupUrl: manifest?.windowsSetupUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Setup.exe',
+        portableUrl: manifest?.windowsPortableUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Portable.exe',
+        androidVersion: manifest?.androidVersion || '',
+        tvVersion: manifest?.tvVersion || '',
+        iosVersion: manifest?.iosVersion || '',
+        urls: {
+          android: manifest?.androidUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Android.apk',
+          googleTv: manifest?.googleTvUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-GoogleTV.apk',
+          firestick: manifest?.firestickUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Firestick.apk',
+          ios: manifest?.iosUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa',
+          windowsSetup: manifest?.windowsSetupUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Setup.exe',
+          windowsPortable: manifest?.windowsPortableUrl || 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Portable.exe',
+          releases: 'https://github.com/kraken0200/cleartube-android/releases/tag/android-latest'
+        },
+        checkedAt: new Date().toISOString()
+      };
+    } catch (err) {
+      return { ok: false, localVersion, latestVersion: localVersion, hasUpdate: false, isPortable, error: err?.message || 'Could not reach GitHub Releases' };
+    }
+  });
+  ipcMain.handle('app:install-update', async (_event, customUrl = '') => {
+    if (updateInFlight) return { ok: false, error: 'Update already downloading' };
+    updateInFlight = true;
+    const emit = (payload) => {
+      try { mainWindow?.webContents.send('app:update-progress', payload); } catch {}
+    };
+    try {
+      const targetUrl = (typeof customUrl === 'string' && /^https:\/\/github\.com\//i.test(customUrl))
+        ? customUrl
+        : (isPortable
+            ? 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Portable.exe'
+            : 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Setup.exe');
+      const fileName = isPortable ? 'ClearTube-Windows-Portable-Update.exe' : 'ClearTube-Windows-Setup-Update.exe';
+      const destPath = path.join(app.getPath('temp'), fileName);
+      emit({ pct: 0, received: 0, total: 0, status: 'Connecting to GitHub...' });
+      await downloadFileFollow(targetUrl, destPath, ({ received, total, pct }) => {
+        const mb = (received / 1048576).toFixed(1);
+        const totMb = total > 0 ? ` / ${(total / 1048576).toFixed(1)} MB` : ' MB';
+        emit({ pct, received, total, status: `Downloading update... ${mb}${totMb} (${pct}%)` });
+      });
+      emit({ pct: 100, status: isPortable ? 'Replacing Portable EXE & restarting...' : 'Launching installer...', done: true });
+
+      if (isPortable && process.env.PORTABLE_EXECUTABLE_FILE) {
+        const currentExe = process.env.PORTABLE_EXECUTABLE_FILE;
+        const batPath = path.join(app.getPath('temp'), 'cleartube-portable-update.cmd');
+        const script = [
+          '@echo off',
+          'timeout /t 2 /nobreak >nul',
+          `copy /Y "${destPath}" "${currentExe}" >nul`,
+          `start "" "${currentExe}"`,
+          `del "${destPath}" >nul 2>&1`,
+          'del "%~f0" >nul 2>&1'
+        ].join('\r\n');
+        fs.writeFileSync(batPath, script, 'utf8');
+        spawn('cmd.exe', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      } else {
+        const err = await shell.openPath(destPath);
+        if (err) {
+          spawn(destPath, [], { detached: true, stdio: 'ignore' }).unref();
+        }
+      }
+      setTimeout(() => { app.quit(); }, 1100);
+      return { ok: true, destPath, isPortable };
+    } catch (err) {
+      emit({ pct: 0, status: err?.message || 'Update failed', error: true });
+      return { ok: false, error: err?.message || 'Update failed' };
+    } finally {
+      updateInFlight = false;
+    }
+  });
   ipcMain.handle('app:open-external', async (_event, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
       await shell.openExternal(url);

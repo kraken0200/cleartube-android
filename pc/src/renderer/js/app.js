@@ -97,6 +97,16 @@ const state = {
   sleepEndAt: null,
   sleepTimerId: null,
 
+  // PC Auto-Updater
+  localVersion: '2.8.10',
+  isPortable: false,
+  updateInfo: null,
+  updateChecking: false,
+  updateDownloading: false,
+  updatePct: 0,
+  updateStatus: '',
+  updateBannerDismissed: false,
+
   drawerOpen: false,
   drawerTab: 'appearance',
   popoverOpen: false,
@@ -570,7 +580,8 @@ const VIEW_LABELS = {
   library: 'Library',
   history: 'History',
   playlists: 'Playlists',
-  downloads: 'Downloads'
+  downloads: 'Downloads',
+  updates: 'Updates'
 };
 
 function getEntryLabel(entry) {
@@ -2459,6 +2470,173 @@ function renderPane(name) {
         playVideo(item.videoId, item.title);
       }
     }));
+  } else if (name === 'updates') {
+    const info = state.updateInfo;
+    const hasUpd = Boolean(info?.hasUpdate);
+    const localVer = state.localVersion || info?.localVersion || '2.8.10';
+    const latestVer = info?.latestVersion || localVer;
+    const badgeCls = state.updateChecking ? '' : hasUpd ? 'new' : info?.ok === false ? 'err' : 'ok';
+    const badgeTxt = state.updateChecking
+      ? 'Checking...'
+      : hasUpd
+        ? `Update Ready · v${latestVer}`
+        : info?.ok === false
+          ? 'Check Failed'
+          : `Up to date · v${localVer}`;
+    const installKind = state.isPortable ? 'Windows Portable (.exe)' : 'Windows Installer (Setup)';
+    const urls = info?.urls || {
+      windowsSetup: 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Setup.exe',
+      windowsPortable: 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Windows-Portable.exe',
+      android: 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Android.apk',
+      googleTv: 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-GoogleTV.apk',
+      firestick: 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-Firestick.apk',
+      ios: 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa',
+      releases: 'https://github.com/kraken0200/cleartube-android/releases/tag/android-latest'
+    };
+    const checkedLabel = info?.checkedAt
+      ? `Last checked ${new Date(info.checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+      : 'Not checked yet this session';
+    pane.innerHTML = `
+      <div class="upd-page">
+        <section class="upd-hero ${hasUpd ? '' : 'ok'}">
+          <div>
+            <div style="font-size:0.72rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:${hasUpd ? 'var(--ct-accent)' : '#4ade80'}">ClearTube Desktop · Auto-Updater</div>
+            <h1 style="margin:6px 0 4px;font-size:1.55rem;font-weight:800">${hasUpd ? `ClearTube v${escapeHtml(latestVer)} is Available` : 'ClearTube Updates'}</h1>
+            <p style="margin:0;font-size:0.88rem;color:var(--ct-text-muted)">Installed: <strong>v${escapeHtml(localVer)}</strong> (${escapeHtml(installKind)}) · ${escapeHtml(checkedLabel)}</p>
+          </div>
+          <span class="upd-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
+        </section>
+
+        <section class="upd-card">
+          <h3>Update Status</h3>
+          <div class="upd-progress-bar"><div class="upd-progress-fill" id="pc-upd-fill" style="width:${Math.max(0, state.updatePct)}%"></div></div>
+          <div id="pc-upd-status" style="font-size:0.82rem;color:var(--ct-text-muted)">${escapeHtml(state.updateStatus || (hasUpd ? `Ready to download and install v${latestVer}.` : 'You are running the latest version of ClearTube Desktop.'))}</div>
+          <div class="upd-actions">
+            <button type="button" class="upd-btn primary" id="pc-upd-install" ${state.updateDownloading || !hasUpd ? 'disabled' : ''}>${state.updateDownloading ? `Downloading... ${state.updatePct}%` : hasUpd ? `Download & Install v${escapeHtml(latestVer)}` : 'No Update Needed'}</button>
+            <button type="button" class="upd-btn" id="pc-upd-check" ${state.updateChecking || state.updateDownloading ? 'disabled' : ''}>${state.updateChecking ? 'Checking...' : 'Check for Updates'}</button>
+            <button type="button" class="upd-btn" id="pc-upd-releases">Open GitHub Releases</button>
+          </div>
+          <div class="toggle-row" style="margin-top:6px;padding-top:10px;border-top:1px solid var(--ct-border)">
+            <div class="toggle-text">
+              <span class="toggle-label">Auto-check for updates on startup</span>
+              <span class="toggle-desc">Checks GitHub Releases silently when ClearTube opens and notifies you if a newer build is ready.</span>
+            </div>
+            <button class="switch" type="button" role="switch" id="pc-upd-autotoggle" aria-checked="${state.settings.autoCheckUpdates !== false}"></button>
+          </div>
+        </section>
+
+        <section class="upd-card">
+          <h3>All ClearTube Platforms</h3>
+          <div class="upd-grid">
+            <button type="button" class="upd-plat" data-upd-url="${escapeHtml(urls.windowsSetup)}"><strong>Windows Installer</strong><span>Setup.exe · v${escapeHtml(latestVer)}</span></button>
+            <button type="button" class="upd-plat" data-upd-url="${escapeHtml(urls.windowsPortable)}"><strong>Windows Portable</strong><span>Portable.exe · v${escapeHtml(latestVer)}</span></button>
+            <button type="button" class="upd-plat" data-upd-url="${escapeHtml(urls.android)}"><strong>Android Phone / Tablet</strong><span>APK${info?.androidVersion ? ` · v${escapeHtml(info.androidVersion)}` : ''}</span></button>
+            <button type="button" class="upd-plat" data-upd-url="${escapeHtml(urls.googleTv)}"><strong>Google TV / Onn 4K</strong><span>APK${info?.tvVersion ? ` · v${escapeHtml(info.tvVersion)}` : ''}</span></button>
+            <button type="button" class="upd-plat" data-upd-url="${escapeHtml(urls.firestick)}"><strong>Amazon Firestick</strong><span>APK${info?.tvVersion ? ` · v${escapeHtml(info.tvVersion)}` : ''}</span></button>
+            <button type="button" class="upd-plat" data-upd-url="${escapeHtml(urls.ios)}"><strong>Apple iPhone / iPad</strong><span>Unsigned IPA${info?.iosVersion ? ` · v${escapeHtml(info.iosVersion)}` : ''}</span></button>
+          </div>
+        </section>
+
+        <section class="upd-card">
+          <h3>What's New in ClearTube PC v2.8.10</h3>
+          <ul class="upd-list">
+            <li>Added a full-page <strong>Updates</strong> center with one-click download &amp; install for both Windows Installer and Portable builds</li>
+            <li>Automatic startup update checks with a sidebar notification dot &amp; pop-up prompt</li>
+            <li>Fixed accent colorways so button fills, gradients, and glows match your chosen color instead of staying red</li>
+            <li>Infinite scrolling on Home, ClearTube Account cloud sync across all devices, and cleaner Settings drawer</li>
+          </ul>
+        </section>
+      </div>
+    `;
+    pane.querySelector('#pc-upd-check')?.addEventListener('click', () => checkForPcUpdate(false));
+    pane.querySelector('#pc-upd-install')?.addEventListener('click', () => startPcUpdateInstall());
+    pane.querySelector('#pc-upd-releases')?.addEventListener('click', () => window.clearTube?.app?.openExternal(urls.releases));
+    pane.querySelector('#pc-upd-autotoggle')?.addEventListener('click', () => {
+      updateSettings({ autoCheckUpdates: state.settings.autoCheckUpdates === false });
+      renderPane('updates');
+      toast(state.settings.autoCheckUpdates !== false ? 'Auto-check on startup ON' : 'Auto-check on startup OFF');
+    });
+    pane.querySelectorAll('[data-upd-url]').forEach((b) => b.addEventListener('click', () => {
+      window.clearTube?.app?.openExternal(b.dataset.updUrl);
+    }));
+  }
+}
+
+function showPcUpdateBanner() {
+  document.getElementById('pc-upd-banner')?.remove();
+  if (!state.updateInfo?.hasUpdate || state.updateBannerDismissed) return;
+  const ver = state.updateInfo.latestVersion;
+  const el = document.createElement('div');
+  el.className = 'upd-banner';
+  el.id = 'pc-upd-banner';
+  el.innerHTML = `
+    <div style="font-size:0.68rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:var(--ct-accent)">Update Available</div>
+    <h4>ClearTube v${escapeHtml(ver)} is ready</h4>
+    <p>You're on v${escapeHtml(state.localVersion)}. Update automatically right from the app.</p>
+    <div class="upd-actions">
+      <button type="button" class="upd-btn primary" id="pc-updb-now" style="height:32px;padding:0 14px;font-size:0.8rem">Update Now</button>
+      <button type="button" class="upd-btn" id="pc-updb-view" style="height:32px;padding:0 12px;font-size:0.8rem">Open Page</button>
+      <button type="button" class="upd-btn" id="pc-updb-later" style="height:32px;padding:0 10px;font-size:0.8rem;margin-left:auto">Later</button>
+    </div>
+  `;
+  document.body.appendChild(el);
+  el.querySelector('#pc-updb-now')?.addEventListener('click', () => {
+    el.remove();
+    showPane('updates');
+    startPcUpdateInstall();
+  });
+  el.querySelector('#pc-updb-view')?.addEventListener('click', () => {
+    el.remove();
+    showPane('updates');
+  });
+  el.querySelector('#pc-updb-later')?.addEventListener('click', () => {
+    state.updateBannerDismissed = true;
+    el.remove();
+  });
+}
+
+async function checkForPcUpdate(silent = false) {
+  if (!window.clearTube?.app?.checkUpdate || state.updateChecking) return;
+  state.updateChecking = true;
+  if (!silent) state.updateStatus = 'Checking GitHub Releases...';
+  if (state.view === 'updates') renderPane('updates');
+  try {
+    const res = await window.clearTube.app.checkUpdate();
+    state.updateInfo = res;
+    if (res?.localVersion) state.localVersion = res.localVersion;
+    state.isPortable = Boolean(res?.isPortable);
+    const dot = document.getElementById('nav-upd-dot');
+    if (dot) dot.classList.toggle('show', Boolean(res?.hasUpdate));
+    if (res?.hasUpdate) {
+      state.updateStatus = `Version v${res.latestVersion} is ready to install.`;
+      if (silent) showPcUpdateBanner();
+      else toast(`Update available: v${res.latestVersion}!`);
+    } else if (res?.ok) {
+      state.updateStatus = `You're up to date on v${res.localVersion}.`;
+      if (!silent) toast(`Up to date (v${res.localVersion})`);
+    } else {
+      state.updateStatus = res?.error || 'Could not check for updates.';
+      if (!silent) toast(state.updateStatus);
+    }
+  } finally {
+    state.updateChecking = false;
+    if (state.view === 'updates') renderPane('updates');
+  }
+}
+
+async function startPcUpdateInstall() {
+  if (!window.clearTube?.app?.installUpdate || state.updateDownloading) return;
+  state.updateDownloading = true;
+  state.updatePct = 0;
+  state.updateStatus = 'Starting download...';
+  if (state.view === 'updates') renderPane('updates');
+  const url = state.isPortable ? state.updateInfo?.portableUrl : state.updateInfo?.setupUrl;
+  const res = await window.clearTube.app.installUpdate(url || '');
+  if (!res?.ok) {
+    state.updateDownloading = false;
+    state.updateStatus = res?.error || 'Update failed — try Open GitHub Releases.';
+    toast(state.updateStatus);
+    if (state.view === 'updates') renderPane('updates');
   }
 }
 
@@ -2624,6 +2802,7 @@ function getCommands() {
     { label: 'Local Subscriptions Feed', group: 'Local', ic: 'layers', run: () => { showPane('subscriptions'); if (state.localData.subscriptions.length && !state.localData.feed.length) refreshLocalFeed(false); } },
     { label: 'Your Library', group: 'Local', ic: 'library', run: () => showPane('library') },
     { label: 'Offline Downloads Library', group: 'Local', ic: 'download', run: () => { showPane('downloads'); renderPane('downloads'); } },
+    { label: 'Updates & Auto-Updater', group: 'System', ic: 'reset', run: () => { showPane('updates'); renderPane('updates'); } },
     { label: 'Import YouTube Account (Subs + History)', group: 'Local', ic: 'upload', run: () => setImportModalOpen(true) },
     { label: 'Toggle Audio-Only / Podcast Mode', group: 'Playback', ic: 'headphones', run: () => updateSettings({ audioOnlyMode: !state.settings.audioOnlyMode }, true) },
     { label: 'Toggle Captions (CC)', group: 'Playback', ic: 'captions', run: () => updateSettings({ captionsEnabled: !state.settings.captionsEnabled }, true) },
@@ -2880,6 +3059,7 @@ function bindChromeEvents() {
     showPane(view);
     if (view === 'music') music?.ensureLoaded();
     if (view === 'twitch') twitch?.ensureLoaded();
+    if (view === 'updates') renderPane('updates');
     if (view === 'subscriptions' && state.localData.subscriptions.length && !state.localData.feed.length) refreshLocalFeed(false);
   }));
 
@@ -3040,8 +3220,26 @@ async function init() {
       if (state.view === 'downloads') renderPane('downloads');
     });
     state.engineInfo.version = ytdlpVer || 'Bundled';
-    const ver = document.getElementById('status-version');
-    if (ver && info?.version) ver.textContent = `v${info.version}`;
+    if (info?.version) {
+      state.localVersion = info.version;
+      state.isPortable = Boolean(info.isPortable);
+      const pill = document.getElementById('titlebar-version-pill');
+      if (pill) pill.textContent = `v${info.version}`;
+      const ver = document.getElementById('status-version');
+      if (ver) ver.textContent = `v${info.version}`;
+    }
+    window.clearTube.app?.onUpdateProgress?.((p) => {
+      if (!p) return;
+      if (Number.isFinite(p.pct)) state.updatePct = p.pct;
+      if (p.status) state.updateStatus = p.status;
+      if (p.error) state.updateDownloading = false;
+      const fill = document.getElementById('pc-upd-fill');
+      if (fill) fill.style.width = `${Math.max(0, state.updatePct)}%`;
+      const st = document.getElementById('pc-upd-status');
+      if (st) st.textContent = state.updateStatus;
+      const btn = document.getElementById('pc-upd-install');
+      if (btn && state.updateDownloading) btn.textContent = `Downloading... ${state.updatePct}%`;
+    });
   }
 
   applyThemeSettings(state.settings, state.engineInfo);
@@ -3080,7 +3278,7 @@ async function init() {
   renderSidebarTwitch();
 
   renderPane('home'); renderPane('watch'); renderPane('subscriptions');
-  renderPane('library'); renderPane('history'); renderPane('playlists'); renderPane('downloads');
+  renderPane('library'); renderPane('history'); renderPane('playlists'); renderPane('downloads'); renderPane('updates');
 
   const start = state.settings.startPage === 'subscriptions' || state.settings.startPage === 'library' ? state.settings.startPage : 'home';
   state.history = [makeHistoryEntry(start)];
@@ -3090,6 +3288,7 @@ async function init() {
   loadHomeCategory('All', true);
   backfillSubscriptionAvatars();
   if (getCloudConfig().autoSync && getCloudSession()) setTimeout(() => runPcCloudSync(false), 2200);
+  if (state.settings.autoCheckUpdates !== false) setTimeout(() => checkForPcUpdate(true), 2500);
 }
 
 init();

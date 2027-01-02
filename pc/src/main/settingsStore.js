@@ -60,6 +60,7 @@ const DEFAULT_SETTINGS = {
   musicDefaultSide: 'lyrics', // lyrics | queue
   musicQuickPicksCount: 8,
   perfMode: 'balanced', // eco | balanced | max
+  autoCheckUpdates: true,
   miniBounds: null,
   windowBounds: {
     width: 1360,

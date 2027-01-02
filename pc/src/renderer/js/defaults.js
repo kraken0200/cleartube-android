@@ -157,6 +157,7 @@ export const DEFAULT_SETTINGS = {
   sbCategories: ['sponsor', 'selfpromo', 'intro', 'outro', 'interaction'],
   sbTimeSavedSec: 0,
   dislikesEnabled: true,
+  autoCheckUpdates: true,
   zoomFactor: 1,
   customCss: '',
   musicAccent: '',

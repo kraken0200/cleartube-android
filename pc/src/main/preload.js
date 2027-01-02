@@ -133,6 +133,9 @@ contextBridge.exposeInMainWorld('clearTube', {
   },
   app: {
     getInfo: () => ipcRenderer.invoke('app:info'),
-    openExternal: (url) => ipcRenderer.invoke('app:open-external', url)
+    openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+    checkUpdate: () => ipcRenderer.invoke('app:check-update'),
+    installUpdate: (url) => ipcRenderer.invoke('app:install-update', url),
+    onUpdateProgress: (cb) => onChannel('app:update-progress', cb)
   }
 });
