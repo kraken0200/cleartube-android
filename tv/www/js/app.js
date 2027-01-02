@@ -1,5 +1,5 @@
 import {
-  ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments,
+  ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments, buildJsApiEmbedUrl,
   getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream, twitchGetVod,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.1.1', localVersionCode: 21, latestVersion: '',
+  localVersion: '2.2.0', localVersionCode: 23, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -429,6 +429,68 @@ async function loadHome(cat = 'All') {
 }
 
 // ---------------- SEARCH ----------------
+function closeTvKeyboard(restore = true) {
+  const modal = document.getElementById('tv-kbd-modal');
+  if (!modal) return;
+  modal.classList.remove('open');
+  modal.setAttribute('aria-hidden', 'true');
+  modal.innerHTML = '';
+  if (restore && modal._prevFocus) {
+    setTimeout(() => setFocus(modal._prevFocus, false), 40);
+  }
+}
+
+function openTvKeyboard(targetInput, onSubmit, title = 'TV Keyboard') {
+  const modal = document.getElementById('tv-kbd-modal');
+  if (!modal) return;
+  try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
+  modal._prevFocus = getFocused();
+  let text = String(targetInput?.value || '');
+  const rows = [
+    ['1','2','3','4','5','6','7','8','9','0'],
+    ['q','w','e','r','t','y','u','i','o','p'],
+    ['a','s','d','f','g','h','j','k','l','-'],
+    ['z','x','c','v','b','n','m','_','.','/']
+  ];
+  modal.innerHTML = `
+    <div class="tv-kbd-card">
+      <div class="tv-kbd-head">
+        <span>${esc(title)}</span>
+        <button type="button" class="chip tv-focusable" id="tvk-close" style="padding:4px 12px;font-size:0.8rem">Close</button>
+      </div>
+      <div class="tv-kbd-preview"><span id="tvk-val">${esc(text)}</span><span class="tv-kbd-caret"></span></div>
+      ${rows.map((r) => `<div class="tv-kbd-row">${r.map((k) => `<button type="button" class="tv-kbd-key tv-focusable" data-tvk="${esc(k)}">${esc(k.toUpperCase())}</button>`).join('')}</div>`).join('')}
+      <div class="tv-kbd-actions">
+        <button type="button" class="tv-kbd-key tv-focusable" data-tvk-act="space">SPACE</button>
+        <button type="button" class="tv-kbd-key tv-focusable" data-tvk-act="back">⌫ Delete</button>
+        <button type="button" class="tv-kbd-key tv-focusable" data-tvk-act="clear">Clear</button>
+        <button type="button" class="tv-kbd-key go tv-focusable" data-tvk-act="go">Search ↵</button>
+      </div>
+    </div>`;
+  const paintVal = () => {
+    const v = modal.querySelector('#tvk-val');
+    if (v) v.textContent = text;
+    if (targetInput) targetInput.value = text;
+  };
+  modal.querySelector('#tvk-close').onclick = () => closeTvKeyboard(true);
+  modal.querySelectorAll('[data-tvk]').forEach((b) => b.onclick = () => { text += b.dataset.tvk; paintVal(); });
+  modal.querySelector('[data-tvk-act="space"]').onclick = () => { text += ' '; paintVal(); };
+  modal.querySelector('[data-tvk-act="back"]').onclick = () => { text = text.slice(0, -1); paintVal(); };
+  modal.querySelector('[data-tvk-act="clear"]').onclick = () => { text = ''; paintVal(); };
+  modal.querySelector('[data-tvk-act="go"]').onclick = () => {
+    const finalVal = text.trim();
+    if (targetInput) targetInput.value = finalVal;
+    closeTvKeyboard(false);
+    if (onSubmit) onSubmit(finalVal);
+  };
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  setTimeout(() => {
+    const firstKey = modal.querySelector('[data-tvk="q"]') || modal.querySelector('.tv-kbd-key');
+    if (firstKey) setFocus(firstKey, false);
+  }, 40);
+}
+
 function renderSearch() {
   const pane = document.getElementById('pane-search');
   pane.innerHTML = `
@@ -436,11 +498,12 @@ function renderSearch() {
       <div>
         <div class="hero-eyebrow">ClearTube Search</div>
         <h1>Search YouTube, Music &amp; Twitch</h1>
-        <p>Press OK on the search box for your TV keyboard, or pick a quick chip below.</p>
+        <p>Press <strong>Keys</strong> for the Firestick/TV remote keyboard, or press OK on the box for your device keyboard.</p>
       </div>
     </section>
     <form class="tv-search-row" id="tv-search-form">
-      <input type="text" class="tv-input tv-focusable" id="tv-search-input" placeholder="Search videos, music, or twitch.tv/..." value="${esc(state.searchQuery)}">
+      <input type="text" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="tv-search-input" placeholder="Search videos, music, or twitch.tv/..." value="${esc(state.searchQuery)}">
+      <button type="button" class="chip tv-focusable" id="tv-search-kbd" style="height:46px;padding:0 18px">⌨ Keys</button>
       <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Search</button>
     </form>
     ${store.searchHistory.length ? `<div class="tv-sec-title">Recent Searches</div><div class="chips-row">${store.searchHistory.slice(0, 8).map((s) => `<button type="button" class="chip tv-focusable" data-sq="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
@@ -450,7 +513,13 @@ function renderSearch() {
   `;
   bindYtCards(pane);
   const inp = pane.querySelector('#tv-search-input');
-  pane.querySelector('#tv-search-form')?.addEventListener('submit', (e) => { e.preventDefault(); runTvSearch(inp.value); });
+  pane.querySelector('#tv-search-kbd')?.addEventListener('click', () => openTvKeyboard(inp, (q) => runTvSearch(q), 'Search YouTube, Music & Twitch'));
+  pane.querySelector('#tv-search-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (inp) { inp.dataset.kbdActive = '0'; inp.blur(); }
+    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
+    runTvSearch(inp.value);
+  });
   pane.querySelectorAll('[data-sq]').forEach((b) => b.onclick = () => runTvSearch(b.dataset.sq));
 }
 
@@ -727,7 +796,8 @@ function renderMusic() {
         </div>` : ''}
       ${mTab === 'search' ? `
         <form class="tv-search-row" id="tvm-form">
-          <input type="text" class="tv-input tv-focusable" id="tvm-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
+          <input type="text" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="tvm-input" placeholder="Search song, artist, or slowed + reverb..." value="${esc(state.musicQuery)}">
+          <button type="button" class="chip tv-focusable" id="tvm-kbd" style="height:46px;padding:0 18px">⌨ Keys</button>
           <button type="submit" class="chip primary tv-focusable" style="height:46px;padding:0 24px">Search</button>
         </form>
         <div class="chips-row">${MUSIC_EDITIONS.map((e) => `<button type="button" class="chip dashed tv-focusable" data-med="${esc(e)}">+ ${esc(e)}</button>`).join('')}</div>` : ''}
@@ -758,7 +828,14 @@ function renderMusic() {
     ${bodyHtml}
   `;
   pane.querySelectorAll('[data-mt]').forEach((b) => b.onclick = () => { state.musicTab = b.dataset.mt; renderMusic(); });
-  pane.querySelector('#tvm-form')?.addEventListener('submit', (e) => { e.preventDefault(); loadMusic(pane.querySelector('#tvm-input').value); });
+  pane.querySelector('#tvm-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvm-input'), (q) => loadMusic(q), 'Search Music'));
+  pane.querySelector('#tvm-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const mi = pane.querySelector('#tvm-input');
+    if (mi) { mi.dataset.kbdActive = '0'; mi.blur(); }
+    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
+    loadMusic(mi.value);
+  });
   pane.querySelector('#tvpl-new-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const nm = pane.querySelector('#tvpl-new-name')?.value?.trim() || '';
@@ -910,7 +987,8 @@ function renderTwitch() {
       }).join('') || `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}</div>
     ` : `
       <form class="tv-search-row" id="twt-search-form">
-        <input type="text" class="tv-input tv-focusable" id="twt-search-inp" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
+        <input type="text" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="twt-search-inp" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
+        <button type="button" class="chip tv-focusable" id="twt-search-kbd" style="height:46px;padding:0 18px">⌨ Keys</button>
         <button type="submit" class="chip tw tv-focusable" style="height:46px;padding:0 24px">Find</button>
         ${state.twQuery ? `<button type="button" class="chip tv-focusable" id="twt-clear-btn" style="height:46px">Clear</button>` : ''}
       </form>
@@ -943,15 +1021,22 @@ function renderTwitch() {
     }
     renderTwitch();
   });
-  pane.querySelector('#twt-search-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const q = (pane.querySelector('#twt-search-inp').value || '').trim();
+  const runTwSearch = async (rawQ) => {
+    const q = String(rawQ || '').trim();
     if (!q) return loadTwitch('');
     if (/twitch\.tv\/videos\/\d+/i.test(q)) { openTwitchVod(q); return; }
     if (/twitch\.tv\//i.test(q)) { openTwitchChannel(q); return; }
     state.twQuery = q;
     state.twHasMore = false;
     try { state.twStreams = await twitchSearch(q); renderTwitch(); } catch (err) { toast(err.message); }
+  };
+  pane.querySelector('#twt-search-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#twt-search-inp'), runTwSearch, 'Search Twitch Profiles'));
+  pane.querySelector('#twt-search-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ti = pane.querySelector('#twt-search-inp');
+    if (ti) { ti.dataset.kbdActive = '0'; ti.blur(); }
+    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
+    runTwSearch(ti.value);
   });
   pane.querySelector('#twt-clear-btn')?.addEventListener('click', () => loadTwitch(''));
   pane.querySelectorAll('[data-tw-g]').forEach((b) => b.onclick = () => loadTwitch(b.dataset.twG === state.twGame ? '' : b.dataset.twG));
@@ -1041,13 +1126,18 @@ function getSavedResumeTime(videoId) {
   return p.time;
 }
 
+let lastExitTapAt = 0;
+let jsApiMsgHandler = null;
 function destroyWatchMedia() {
   clearTimeout(hudTimer);
+  if (jsApiMsgHandler) { window.removeEventListener('message', jsApiMsgHandler); jsApiMsgHandler = null; }
+  const ctl = state.playerCtl;
+  if (ctl && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
+    saveWatchProgress(state.watchItem.videoId, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
+  }
+  state.playerCtl = null;
   const v = document.getElementById('tv-video');
   const sa = document.getElementById('tv-sync-audio');
-  if (v && state.watchSource === 'yt' && state.watchItem?.videoId && !state.watchItem?.isLive) {
-    saveWatchProgress(state.watchItem.videoId, v.currentTime, v.duration || state.watchItem.durationSec || 0);
-  }
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
   if (chatWs) { try { chatWs.close(); } catch {} chatWs = null; }
   if (sa) { try { sa.pause(); sa.removeAttribute('src'); sa.load(); sa.remove(); } catch {} }
@@ -1087,9 +1177,11 @@ async function openYtVideo(videoId, title = '', channel = '') {
     const realChId = meta?.channelId || stream.channelId || '';
     store.history = [{ videoId, title: realTitle, channel: realChannel, channelId: realChId, thumbnail: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120); saveStore();
     const resumeSec = !stream.isLive ? getSavedResumeTime(videoId) : 0;
-    const patchedEmbed = stream.embedUrl && resumeSec > 0 && !/[?&]start=/.test(stream.embedUrl)
-      ? `${stream.embedUrl}${stream.embedUrl.includes('?') ? '&' : '?'}start=${resumeSec}`
-      : stream.embedUrl;
+    const patchedEmbed = stream.mode === 'jsapi'
+      ? buildJsApiEmbedUrl(videoId, resumeSec)
+      : stream.embedUrl && resumeSec > 0 && !/[?&]start=/.test(stream.embedUrl)
+        ? `${stream.embedUrl}${stream.embedUrl.includes('?') ? '&' : '?'}start=${resumeSec}`
+        : stream.embedUrl;
     state.watchItem = {
       ...stream, embedUrl: patchedEmbed, resumeSec, title: realTitle, channel: realChannel, channelId: realChId,
       avatar: meta?.avatar || stream.avatar || '',
@@ -1303,6 +1395,7 @@ function renderWatch() {
   const ov = document.getElementById('tv-watch-overlay');
   const s = state.watchItem; if (!s) return;
   const isTw = state.watchSource === 'twitch';
+  const isJsApi = s.mode === 'jsapi';
   const activeQ = s.qualities?.[state.watchQIdx] || s.qualities?.[0];
   const isFol = isTw && store.twitchFollows.some((f) => f.login === s.login);
   const dur = s.durationSec || 1;
@@ -1314,14 +1407,18 @@ function renderWatch() {
 
   ov.innerHTML = `
     <div class="tv-player-area">
-      ${s.mode === 'embed' ? `<iframe src="${esc(s.embedUrl)}" allowfullscreen allow="autoplay; encrypted-media"></iframe>` : `<video id="tv-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>`}
+      ${isJsApi
+        ? `<iframe id="tv-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>`
+        : s.mode === 'embed'
+          ? `<iframe src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen allow="autoplay; encrypted-media"></iframe>`
+          : `<video id="tv-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>`}
       <div class="tv-hud" id="tv-hud">
         <div class="tv-hud-top">
           <div>
             <div class="page-nav-bar" style="flex-wrap:wrap">
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-back">${ICONS.back}<span>Back</span></button>
               <button type="button" class="page-nav-btn tv-focusable" id="tvw-home">${ICONS.home}<span>Home</span></button>
-              <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? (s.isVod ? 'VOD Ad-Free' : 'Ad-Free Active') : s.mode === 'embed' ? 'Privacy Embed' : `Ad-Free · ${esc(activeQ?.label || 'Direct')}`}</span></span>
+              <span class="tw-badge-adfree" id="tv-ad-badge">${ICONS.shield}<span>${isTw ? (s.isVod ? 'VOD Ad-Free' : 'Ad-Free Active') : s.mode === 'embed' ? 'Privacy Embed' : isJsApi ? `Overlay · ${esc(activeQ?.label || 'HD')}` : `Ad-Free · ${esc(activeQ?.label || 'Direct')}`}</span></span>
               ${s.mode === 'embed' && !isTw ? `
                 <button type="button" class="page-nav-btn tv-focusable" id="tvw-info">${state.infoOpen ? 'Hide Info' : 'Info & Comments'}</button>
                 <button type="button" class="page-nav-btn tv-focusable" id="tvw-save">${store.watchLater.some((w) => w.videoId === s.videoId) ? 'Saved ✓' : 'Watch Later'}</button>
@@ -1334,7 +1431,7 @@ function renderWatch() {
           </div>
         </div>
         ${s.mode !== 'embed' ? `<div class="player-controls">
-          <div class="scrub-track">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div></div>
+          <div class="scrub-track tv-focusable" id="tv-scrub-btn" tabindex="0" role="slider" aria-label="Seek timeline">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div></div>
           <div class="ctrl-row">
             <div class="ctrl-left">
               <button type="button" class="p-btn tv-focusable" id="tvw-play">${ICONS.pause}<span>Pause</span></button>
@@ -1400,10 +1497,18 @@ function renderWatch() {
   });
   ov.querySelector('#tvw-quality')?.addEventListener('click', () => {
     if (!s.qualities?.length) return;
-    const prevTime = document.getElementById('tv-video')?.currentTime || 0;
+    const prevTime = state.playerCtl?.getTime?.() || document.getElementById('tv-video')?.currentTime || 0;
     state.watchQIdx = (state.watchQIdx + 1) % s.qualities.length;
     const nextQ = s.qualities[state.watchQIdx];
     toast(`Quality: ${nextQ.label}`);
+    if (isJsApi && state.playerCtl?.setQuality) {
+      state.playerCtl.setQuality(state.watchQIdx);
+      const qb = document.getElementById('tvw-quality');
+      if (qb) qb.textContent = `Quality: ${nextQ.label}`;
+      const ab = document.getElementById('tv-ad-badge');
+      if (ab) ab.innerHTML = `${ICONS.shield}<span>Overlay · ${esc(nextQ.label)}</span>`;
+      return;
+    }
     renderWatch();
     if (!s.isLive && prevTime > 1) {
       const nv = document.getElementById('tv-video');
@@ -1427,94 +1532,54 @@ function renderWatch() {
   });
 
   if (!isTw && !s.commentsLoading) updateTvCommentsDom(s.videoId);
-  if (s.mode === 'embed' || !activeQ?.videoUrl) { setFocus(ov.querySelector('#tvw-back'), false); return; }
+  if (s.mode === 'embed') { setFocus(ov.querySelector('#tvw-back'), false); return; }
 
-  const video = document.getElementById('tv-video');
-  let syncAudio = null;
-  if (activeQ.isAdaptive && activeQ.audioUrl) {
-    syncAudio = document.createElement('audio');
-    syncAudio.id = 'tv-sync-audio';
-    syncAudio.src = activeQ.audioUrl;
-    syncAudio.preload = 'auto';
-    syncAudio.style.display = 'none';
-    ov.querySelector('.tv-player-area')?.appendChild(syncAudio);
-    video.muted = true;
-    const alignAudio = (force = false) => {
-      if (!syncAudio) return;
-      if (force || Math.abs(syncAudio.currentTime - video.currentTime) > 0.28) {
-        try { syncAudio.currentTime = video.currentTime; } catch {}
-      }
+  const fallbackToJsApi = (atTime = 0) => {
+    if (isTw || s.mode === 'jsapi') return;
+    toast('Switching to ClearTube Overlay stream...');
+    state.watchItem = {
+      ...s,
+      mode: 'jsapi',
+      resumeSec: Math.max(0, Math.floor(atTime || s.resumeSec || 0)),
+      embedUrl: buildJsApiEmbedUrl(s.videoId, atTime || s.resumeSec || 0),
+      qualities: [
+        { label: 'Auto', ytQ: 'default' },
+        { label: '1080p', ytQ: 'hd1080' },
+        { label: '720p', ytQ: 'hd720' },
+        { label: '480p', ytQ: 'large' },
+        { label: '360p', ytQ: 'medium' }
+      ]
     };
-    video.addEventListener('play', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
-    video.addEventListener('playing', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
-    video.addEventListener('pause', () => syncAudio?.pause());
-    video.addEventListener('waiting', () => syncAudio?.pause());
-    video.addEventListener('ended', () => syncAudio?.pause());
-    video.addEventListener('seeked', () => { alignAudio(true); if (!video.paused) syncAudio?.play().catch(() => {}); });
-    video.addEventListener('ratechange', () => { if (syncAudio) syncAudio.playbackRate = video.playbackRate; });
-    video.addEventListener('timeupdate', () => { if (!video.paused) alignAudio(false); });
-  }
-  if (activeQ.isHls && window.Hls?.isSupported()) {
-    // enableWorker: false keeps XHR/fetch on main thread so CapacitorHttp handles CORS cleanly on Google TV & Firestick!
-    const cfg = store.ecoMode
-      ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
-      : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
-    if (isTw && window.Hls.DefaultConfig?.loader) {
-      const BaseLoader = window.Hls.DefaultConfig.loader;
-      cfg.loader = class AdStripLoader extends BaseLoader {
-        load(ctx, config, cbs) {
-          const orig = cbs.onSuccess;
-          cbs.onSuccess = (resp, stats, c, net) => {
-            if (typeof resp?.data === 'string' && resp.data.includes('#EXTM3U')) {
-              const cleaned = stripTwitchAdLines(resp.data);
-              resp.data = cleaned.text;
-              if (cleaned.stripped > 0) {
-                state.adsStripped += cleaned.stripped;
-                const b = document.getElementById('tv-ad-badge');
-                if (b) b.innerHTML = `${ICONS.shield}<span>Ad-Free · ${state.adsStripped} blocked</span>`;
-              }
-            }
-            orig(resp, stats, c, net);
-          };
-          super.load(ctx, config, cbs);
-        }
-      };
-    }
-    hls = new window.Hls(cfg); hls.loadSource(activeQ.videoUrl); hls.attachMedia(video);
-    hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
-    hls.on(window.Hls.Events.ERROR, (_ev, data) => {
-      if (!data?.fatal) return;
-      if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-        try { hls.startLoad(); } catch {}
-      } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
-        try { hls.recoverMediaError(); } catch {}
-      } else {
-        try { hls.destroy(); hls = null; } catch {}
-        video.src = activeQ.videoUrl;
-        video.play().catch(() => {});
-      }
-    });
-  } else { video.src = activeQ.videoUrl; video.play().catch(() => {}); }
+    state.watchQIdx = 0;
+    renderWatch();
+  };
 
-  const sync = () => {
+  let curTime = s.resumeSec || 0;
+  let totalDur = s.durationSec || 1;
+  let paused = false;
+  let muted = false;
+  let lastSavedAt = 0;
+  let ctl = null;
+  const syncDom = () => {
     const pb = document.getElementById('tvw-play');
-    if (pb) pb.innerHTML = `${video.paused ? ICONS.play : ICONS.pause}<span>${video.paused ? 'Play' : 'Pause'}</span>`;
+    if (pb) pb.innerHTML = `${paused ? ICONS.play : ICONS.pause}<span>${paused ? 'Play' : 'Pause'}</span>`;
     const fill = document.getElementById('tv-fill'), knob = document.getElementById('tv-knob');
     let pct = 100;
     if (s.isLive) {
-      const has = video.seekable?.length > 0;
-      const st = has ? video.seekable.start(0) : 0, en = has ? video.seekable.end(video.seekable.length - 1) : (video.currentTime || 1);
-      pct = Math.max(0, Math.min(100, ((video.currentTime - st) / Math.max(1, en - st)) * 100));
-      const lb = document.getElementById('tvw-live'), behind = Math.max(0, en - video.currentTime);
+      const vEl = document.getElementById('tv-video');
+      const has = vEl?.seekable?.length > 0;
+      const st = has ? vEl.seekable.start(0) : 0, en = has ? vEl.seekable.end(vEl.seekable.length - 1) : (curTime || 1);
+      pct = Math.max(0, Math.min(100, ((curTime - st) / Math.max(1, en - st)) * 100));
+      const lb = document.getElementById('tvw-live'), behind = Math.max(0, en - curTime);
       if (lb) { lb.classList.toggle('behind', behind > 22); lb.textContent = behind > 22 ? `-${fmtTime(behind)} · GO LIVE` : '● LIVE'; }
     } else {
-      const d = video.duration || s.durationSec || 1;
-      pct = Math.max(0, Math.min(100, (video.currentTime / d) * 100));
-      const tm = document.getElementById('tvw-time'); if (tm) tm.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(d)}`;
-      if (store.sponsorBlock && !video.paused) {
+      const d = Math.max(1, totalDur || s.durationSec || 1);
+      pct = Math.max(0, Math.min(100, (curTime / d) * 100));
+      const tm = document.getElementById('tvw-time'); if (tm) tm.textContent = `${fmtTime(curTime)} / ${fmtTime(d)}`;
+      if (store.sponsorBlock && !paused && ctl) {
         for (const seg of sbSegs) {
-          if (video.currentTime >= seg.start && video.currentTime < seg.end - 0.5 && !sbSkipped.has(seg.uuid)) {
-            sbSkipped.add(seg.uuid); video.currentTime = seg.end; toast(`Skipped ${seg.label}`);
+          if (curTime >= seg.start && curTime < seg.end - 0.5 && !sbSkipped.has(seg.uuid)) {
+            sbSkipped.add(seg.uuid); ctl.seekTo(seg.end); toast(`Skipped ${seg.label}`);
           }
         }
       }
@@ -1522,55 +1587,208 @@ function renderWatch() {
     if (fill) fill.style.width = `${pct}%`;
     if (knob) knob.style.left = `${pct}%`;
   };
-  const seekD = (d) => {
-    const st = video.seekable?.length ? video.seekable.start(0) : 0;
-    const en = video.seekable?.length ? video.seekable.end(video.seekable.length - 1) - 0.5 : (video.duration || video.currentTime + 10);
-    video.currentTime = Math.max(st, Math.min(en, video.currentTime + d)); sync(); bumpHud(video);
-  };
-  let lastSavedAt = 0;
-  if (!isTw && !s.isLive && s.resumeSec > 0) {
-    const applyResume = () => {
+  const fakeVid = { get paused() { return paused; } };
+
+  if (isJsApi) {
+    const iframe = document.getElementById('tv-yt-iframe');
+    const ytCmd = (func, args = []) => {
       try {
-        video.currentTime = s.resumeSec;
-        toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+        iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
       } catch {}
     };
-    if (video.readyState >= 1) applyResume();
-    else video.addEventListener('loadedmetadata', applyResume, { once: true });
-  }
-  video.addEventListener('timeupdate', () => {
-    sync();
-    if (!isTw && !s.isLive && Date.now() - lastSavedAt > 4000) {
-      lastSavedAt = Date.now();
-      saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+    const sendListen = () => {
+      try {
+        iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
+        if (s.resumeSec > 2) ytCmd('seekTo', [s.resumeSec, true]);
+      } catch {}
+    };
+    iframe?.addEventListener('load', () => {
+      sendListen();
+      setTimeout(sendListen, 600);
+      setTimeout(sendListen, 1500);
+    });
+    if (jsApiMsgHandler) window.removeEventListener('message', jsApiMsgHandler);
+    jsApiMsgHandler = (ev) => {
+      if (!ev?.data) return;
+      let msg = null;
+      try { msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.event === 'infoDelivery' && msg.info) {
+        if (Number.isFinite(msg.info.currentTime)) curTime = msg.info.currentTime;
+        if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) totalDur = msg.info.duration;
+        if (typeof msg.info.playerState === 'number') {
+          paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
+        }
+        if (typeof msg.info.muted === 'boolean') muted = msg.info.muted;
+        syncDom();
+        if (!s.isLive && Date.now() - lastSavedAt > 4000 && curTime > 3) {
+          lastSavedAt = Date.now();
+          saveWatchProgress(s.videoId, curTime, totalDur);
+        }
+      }
+    };
+    window.addEventListener('message', jsApiMsgHandler);
+    ctl = {
+      getTime: () => curTime,
+      getDuration: () => totalDur,
+      isPaused: () => paused,
+      play: () => { ytCmd('playVideo'); paused = false; syncDom(); bumpHud(fakeVid); },
+      pause: () => { ytCmd('pauseVideo'); paused = true; syncDom(); bumpHud(fakeVid); saveWatchProgress(s.videoId, curTime, totalDur); },
+      toggle: () => { if (paused) ctl.play(); else ctl.pause(); },
+      seekTo: (sec) => {
+        const d = Math.max(1, totalDur || s.durationSec || sec + 10);
+        curTime = Math.max(0, Math.min(d, sec));
+        ytCmd('seekTo', [curTime, true]);
+        syncDom();
+        bumpHud(fakeVid);
+      },
+      seekBy: (d) => ctl.seekTo(curTime + d),
+      setMuted: (m) => { muted = !!m; ytCmd(muted ? 'mute' : 'unMute'); },
+      isMuted: () => muted,
+      setQuality: (idx) => { const q = s.qualities?.[idx]?.ytQ || 'default'; ytCmd('setPlaybackQuality', [q]); }
+    };
+    state.playerCtl = ctl;
+    syncDom();
+  } else {
+    if (!activeQ?.videoUrl) { fallbackToJsApi(0); return; }
+    const video = document.getElementById('tv-video');
+    let syncAudio = null;
+    if (activeQ.isAdaptive && activeQ.audioUrl) {
+      syncAudio = document.createElement('audio');
+      syncAudio.id = 'tv-sync-audio';
+      syncAudio.src = activeQ.audioUrl;
+      syncAudio.preload = 'auto';
+      syncAudio.style.display = 'none';
+      ov.querySelector('.tv-player-area')?.appendChild(syncAudio);
+      video.muted = true;
+      const alignAudio = (force = false) => {
+        if (!syncAudio) return;
+        if (force || Math.abs(syncAudio.currentTime - video.currentTime) > 0.28) {
+          try { syncAudio.currentTime = video.currentTime; } catch {}
+        }
+      };
+      video.addEventListener('play', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+      video.addEventListener('playing', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+      video.addEventListener('pause', () => syncAudio?.pause());
+      video.addEventListener('waiting', () => syncAudio?.pause());
+      video.addEventListener('ended', () => syncAudio?.pause());
+      video.addEventListener('seeked', () => { alignAudio(true); if (!video.paused) syncAudio?.play().catch(() => {}); });
+      video.addEventListener('ratechange', () => { if (syncAudio) syncAudio.playbackRate = video.playbackRate; });
+      video.addEventListener('timeupdate', () => { if (!video.paused) alignAudio(false); });
+      syncAudio.addEventListener('error', () => { if (!isTw) fallbackToJsApi(video.currentTime); });
     }
-  });
-  video.addEventListener('play', () => { sync(); bumpHud(video); });
-  video.addEventListener('pause', () => {
-    sync(); bumpHud(video);
-    if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
-  });
-  ov.querySelector('#tvw-play').onclick = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); bumpHud(video); };
-  ov.querySelector('#tvw-r30').onclick = () => seekD(-30);
-  ov.querySelector('#tvw-r10').onclick = () => seekD(-10);
-  ov.querySelector('#tvw-f10').onclick = () => seekD(10);
-  ov.querySelector('#tvw-mute').onclick = (e) => {
-    if (syncAudio) {
-      syncAudio.muted = !syncAudio.muted;
-      e.currentTarget.innerHTML = syncAudio.muted ? ICONS.mute : ICONS.vol;
+    if (activeQ.isHls && window.Hls?.isSupported()) {
+      const cfg = store.ecoMode
+        ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
+        : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
+      if (isTw && window.Hls.DefaultConfig?.loader) {
+        const BaseLoader = window.Hls.DefaultConfig.loader;
+        cfg.loader = class AdStripLoader extends BaseLoader {
+          load(ctx, config, cbs) {
+            const orig = cbs.onSuccess;
+            cbs.onSuccess = (resp, stats, c, net) => {
+              if (typeof resp?.data === 'string' && resp.data.includes('#EXTM3U')) {
+                const cleaned = stripTwitchAdLines(resp.data);
+                resp.data = cleaned.text;
+                if (cleaned.stripped > 0) {
+                  state.adsStripped += cleaned.stripped;
+                  const b = document.getElementById('tv-ad-badge');
+                  if (b) b.innerHTML = `${ICONS.shield}<span>Ad-Free · ${state.adsStripped} blocked</span>`;
+                }
+              }
+              orig(resp, stats, c, net);
+            };
+            super.load(ctx, config, cbs);
+          }
+        };
+      }
+      hls = new window.Hls(cfg); hls.loadSource(activeQ.videoUrl); hls.attachMedia(video);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+      hls.on(window.Hls.Events.ERROR, (_ev, data) => {
+        if (!data?.fatal) return;
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+          try { hls.startLoad(); } catch {}
+        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+          try { hls.recoverMediaError(); } catch {}
+        } else {
+          try { hls.destroy(); hls = null; } catch {}
+          video.src = activeQ.videoUrl;
+          video.play().catch(() => {});
+        }
+      });
     } else {
-      video.muted = !video.muted;
-      e.currentTarget.innerHTML = video.muted ? ICONS.mute : ICONS.vol;
+      video.src = activeQ.videoUrl;
+      video.play().catch(() => {});
     }
-    bumpHud(video);
-  };
-  ov.querySelector('#tvw-live')?.addEventListener('click', () => {
-    if (video.seekable?.length) { video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 1); video.play().catch(() => {}); }
-    bumpHud(video);
-  });
+    video.addEventListener('error', () => { if (!isTw) fallbackToJsApi(video.currentTime); });
+    if (!isTw && !s.isLive && s.resumeSec > 0) {
+      const applyResume = () => {
+        try { video.currentTime = s.resumeSec; toast(`Resumed at ${fmtTime(s.resumeSec)}`); } catch {}
+      };
+      if (video.readyState >= 1) applyResume();
+      else video.addEventListener('loadedmetadata', applyResume, { once: true });
+    }
+    video.addEventListener('timeupdate', () => {
+      curTime = video.currentTime;
+      totalDur = video.duration || s.durationSec || totalDur;
+      paused = video.paused;
+      syncDom();
+      if (!isTw && !s.isLive && Date.now() - lastSavedAt > 4000) {
+        lastSavedAt = Date.now();
+        saveWatchProgress(s.videoId, curTime, totalDur);
+      }
+    });
+    video.addEventListener('play', () => { paused = false; syncDom(); bumpHud(fakeVid); });
+    video.addEventListener('pause', () => {
+      paused = true; syncDom(); bumpHud(fakeVid);
+      if (!isTw && !s.isLive) saveWatchProgress(s.videoId, video.currentTime, video.duration || s.durationSec || 0);
+    });
+    ctl = {
+      getTime: () => video.currentTime || 0,
+      getDuration: () => video.duration || s.durationSec || 1,
+      isPaused: () => video.paused,
+      play: () => { video.play().catch(() => {}); bumpHud(fakeVid); },
+      pause: () => { video.pause(); bumpHud(fakeVid); },
+      toggle: () => { if (video.paused) ctl.play(); else ctl.pause(); },
+      seekTo: (sec) => {
+        const st = video.seekable?.length ? video.seekable.start(0) : 0;
+        const en = video.seekable?.length ? video.seekable.end(video.seekable.length - 1) - 0.5 : (video.duration || s.durationSec || sec + 10);
+        try { video.currentTime = Math.max(st, Math.min(en, sec)); } catch {}
+        curTime = video.currentTime || sec;
+        syncDom();
+        bumpHud(fakeVid);
+      },
+      seekBy: (d) => ctl.seekTo((video.currentTime || 0) + d),
+      setMuted: (m) => {
+        muted = !!m;
+        if (syncAudio) syncAudio.muted = muted;
+        else video.muted = muted;
+      },
+      isMuted: () => (syncAudio ? syncAudio.muted : video.muted),
+      setQuality: null
+    };
+    state.playerCtl = ctl;
+    syncDom();
+    ov.querySelector('#tvw-live')?.addEventListener('click', () => {
+      if (video.seekable?.length) { video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 1); video.play().catch(() => {}); }
+      bumpHud(fakeVid);
+    });
+    if (isTw && !s.isVod && state.chatOpen) connectChat(s.login);
+  }
 
-  if (isTw && !s.isVod && state.chatOpen) connectChat(s.login);
-  const tvScrub = ov.querySelector('.scrub-track');
+  ov.querySelector('#tvw-play').onclick = () => ctl?.toggle();
+  ov.querySelector('#tvw-r30').onclick = () => ctl?.seekBy(-30);
+  ov.querySelector('#tvw-r10').onclick = () => ctl?.seekBy(-10);
+  ov.querySelector('#tvw-f10').onclick = () => ctl?.seekBy(10);
+  ov.querySelector('#tvw-mute').onclick = (e) => {
+    const nm = !ctl?.isMuted();
+    ctl?.setMuted(nm);
+    e.currentTarget.innerHTML = nm ? ICONS.mute : ICONS.vol;
+    bumpHud(fakeVid);
+  };
+
+  // Drag + touch scrub on the timeline bar (also D-pad focusable via #tv-scrub-btn!)
+  const tvScrub = ov.querySelector('#tv-scrub-btn');
   if (tvScrub) {
     let scrubbing = false;
     const scrubTv = (clientX, commit = false) => {
@@ -1580,11 +1798,12 @@ function renderWatch() {
       const knob = document.getElementById('tv-knob');
       if (fill) fill.style.width = `${pct * 100}%`;
       if (knob) knob.style.left = `${pct * 100}%`;
-      const target = s.isLive && video.seekable?.length
-        ? video.seekable.start(0) + pct * Math.max(1, video.seekable.end(video.seekable.length - 1) - video.seekable.start(0))
-        : pct * (video.duration || s.durationSec || 1);
-      if (commit) { try { video.currentTime = target; } catch {} sync(); }
-      bumpHud(video);
+      const vEl = document.getElementById('tv-video');
+      const target = s.isLive && vEl?.seekable?.length
+        ? vEl.seekable.start(0) + pct * Math.max(1, vEl.seekable.end(vEl.seekable.length - 1) - vEl.seekable.start(0))
+        : pct * Math.max(1, ctl?.getDuration?.() || s.durationSec || 1);
+      if (commit) ctl?.seekTo(target);
+      bumpHud(fakeVid);
     };
     tvScrub.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); scrubbing = true; tvScrub.setPointerCapture?.(ev.pointerId); scrubTv(ev.clientX, false); });
     tvScrub.addEventListener('pointermove', (ev) => { if (!scrubbing) return; ev.stopPropagation(); scrubTv(ev.clientX, false); });
@@ -1593,7 +1812,7 @@ function renderWatch() {
     tvScrub.addEventListener('pointercancel', endTvScrub);
   }
   setFocus(ov.querySelector('#tvw-play'), false);
-  bumpHud(video);
+  bumpHud(fakeVid);
 }
 
 // ---------------- SUBSCRIPTIONS TAB ----------------
@@ -1971,31 +2190,58 @@ function init() {
     const now = Date.now();
     if (now - lastBackAt < 180) return;
     lastBackAt = now;
-    if (state.watchOpen) closeWatch();
-    else if (state.tabStack.length) switchTab(state.tabStack.pop(), true, false);
-    else if (state.tab !== 'home') switchTab('home', true);
-    else window.Capacitor?.Plugins?.App?.exitApp?.();
+    const kbd = document.getElementById('tv-kbd-modal');
+    if (kbd && kbd.classList.contains('open')) { closeTvKeyboard(true); return; }
+    if (state.watchOpen) { closeWatch(); return; }
+    if (state.tabStack.length) { switchTab(state.tabStack.pop(), true, false); return; }
+    if (state.tab !== 'home') { switchTab('home', true); return; }
+    // On Home: require double-press Back within 2.2s to exit the app!
+    if (now - lastExitTapAt < 2200) {
+      if (window.Capacitor?.Plugins?.ClearTubeUpdater?.exitApp) {
+        window.Capacitor.Plugins.ClearTubeUpdater.exitApp();
+      } else {
+        window.Capacitor?.Plugins?.App?.exitApp?.();
+      }
+      return;
+    }
+    lastExitTapAt = now;
+    toast('Press Back again to exit ClearTube');
   };
+  window.__ctOnBack = handleTvBack;
 
   installSpatialNav({
     isWatchOpen: () => state.watchOpen,
     onWatchArrow: (key) => {
-      const v = document.getElementById('tv-video'); if (!v) return false;
-      if (!state.hudVisible) {
-        if (key === 'ArrowLeft') { v.currentTime = Math.max(v.seekable?.length ? v.seekable.start(0) : 0, v.currentTime - 10); toast('-10s'); bumpHud(v); return true; }
-        if (key === 'ArrowRight') { v.currentTime += 10; toast('+10s'); bumpHud(v); return true; }
-        bumpHud(v); setFocus(document.getElementById('tvw-play'), false); return true;
+      const ctl = state.playerCtl; if (!ctl) return false;
+      const focused = getFocused();
+      // D-pad Left/Right directly adjusts the seek slider bar when focused on it!
+      if (focused?.id === 'tv-scrub-btn' && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+        const dur = ctl.getDuration() || 0;
+        const step = dur > 900 ? Math.max(15, Math.round(dur * 0.02)) : 15;
+        const delta = key === 'ArrowRight' ? step : -step;
+        ctl.seekBy(delta);
+        toast(`${fmtTime(ctl.getTime())} / ${fmtTime(dur || ctl.getTime())}`);
+        return true;
       }
-      bumpHud(v); return false;
+      if (!state.hudVisible) {
+        if (key === 'ArrowLeft') { ctl.seekBy(-10); toast('-10s'); return true; }
+        if (key === 'ArrowRight') { ctl.seekBy(10); toast('+10s'); return true; }
+        bumpHud({ get paused() { return ctl.isPaused(); } });
+        setFocus(document.getElementById('tvw-play'), false);
+        return true;
+      }
+      bumpHud({ get paused() { return ctl.isPaused(); } });
+      return false;
     },
     onBack: handleTvBack,
     onMediaKey: (k) => {
-      const v = document.getElementById('tv-video'), a = document.getElementById('tv-audio-el');
-      if (state.watchOpen && v) {
-        if (k === 'MediaPlayPause') v.paused ? v.play() : v.pause();
-        else if (k === 'MediaRewind') v.currentTime = Math.max(0, v.currentTime - 10);
-        else if (k === 'MediaFastForward') v.currentTime += 10;
-        bumpHud(v);
+      const ctl = state.playerCtl, a = document.getElementById('tv-audio-el');
+      if (state.watchOpen && ctl) {
+        if (k === 'MediaPlayPause') ctl.toggle();
+        else if (k === 'MediaPlay') ctl.play();
+        else if (k === 'MediaPause') ctl.pause();
+        else if (k === 'MediaRewind') ctl.seekBy(-10);
+        else if (k === 'MediaFastForward') ctl.seekBy(10);
       } else if (a && state.musicCur) {
         if (k === 'MediaPlayPause') a.paused ? a.play() : a.pause();
         else if (k === 'MediaTrackNext') playMusic(state.musicQueue, (state.musicIdx + 1) % state.musicQueue.length);

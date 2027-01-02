@@ -10,7 +10,18 @@ function isVisible(el) {
   return el.offsetWidth > 0 && el.offsetHeight > 0;
 }
 
+function isTextInput(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === 'TEXTAREA') return true;
+  if (tag !== 'INPUT') return false;
+  const type = (el.type || 'text').toLowerCase();
+  return !['button', 'submit', 'checkbox', 'radio', 'file', 'range', 'color'].includes(type);
+}
+
 function getScopeRoot() {
+  const kbd = document.getElementById('tv-kbd-modal');
+  if (kbd && kbd.classList.contains('open')) return kbd;
   const watch = document.getElementById('tv-watch-overlay');
   if (watch && watch.classList.contains('open')) return watch;
   return document;
@@ -86,9 +97,16 @@ export function moveFocus(dir) {
 }
 
 export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArrow }) {
+  const showNativeKbd = () => {
+    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.showKeyboard?.(); } catch {}
+  };
+  const hideNativeKbd = () => {
+    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
+  };
+
   document.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName;
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+    const active = document.activeElement;
+    const typing = isTextInput(active) && active.dataset.kbdActive === '1';
 
     // Media keys on Firestick / Google TV remotes
     if (['MediaPlayPause', 'MediaPause', 'MediaPlay', 'MediaRewind', 'MediaFastForward', 'MediaTrackNext', 'MediaTrackPrevious'].includes(e.key)) {
@@ -100,18 +118,29 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
     if (
       e.key === 'Escape' || e.key === 'BrowserBack' || e.key === 'GoBack' ||
       e.key === 'Back' || e.key === 'XF86Back' || e.keyCode === 4 || e.keyCode === 27 ||
-      (e.key === 'Backspace' && !typing)
+      (e.key === 'Backspace' && !typing && !isTextInput(active))
     ) {
       e.preventDefault();
+      if (typing && active) {
+        active.dataset.kbdActive = '0';
+        active.blur();
+        hideNativeKbd();
+        return;
+      }
       onBack?.();
       return;
     }
 
+    // While actively typing in Firestick/Google TV IME keyboard, let D-pad & keys go straight to the keyboard!
     if (typing) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        document.activeElement.blur();
-        moveFocus(e.key === 'ArrowDown' ? 'down' : 'up');
+      if (e.key === 'Enter') {
+        active.dataset.kbdActive = '0';
+        hideNativeKbd();
+        if (active.form) {
+          e.preventDefault();
+          if (active.form.requestSubmit) active.form.requestSubmit();
+          else active.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+        }
       }
       return;
     }
@@ -130,6 +159,14 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
     else if (e.key === 'Enter' || e.key === ' ') {
       const f = getFocused();
       if (f && f.classList.contains('tv-focusable')) {
+        if (isTextInput(f)) {
+          e.preventDefault();
+          f.dataset.kbdActive = '1';
+          f.focus();
+          f.click();
+          showNativeKbd();
+          return;
+        }
         e.preventDefault();
         f.click();
       }

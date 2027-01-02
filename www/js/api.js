@@ -378,8 +378,38 @@ export async function fetchForYouFeed(store) {
 }
 
 // ---------------- YouTube Stream Extraction (Ad-Free Direct + Fallback) ----------------
+async function probeMidStreamOk(url, contentLength = 0) {
+  if (!url) return false;
+  try {
+    const clen = Number(contentLength) || 0;
+    const start = clen > 262144 ? Math.floor(clen / 2) : 65536;
+    const end = start + 1023;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Range: `bytes=${start}-${end}` },
+      signal: ctrl.signal
+    });
+    clearTimeout(timer);
+    try { res.body?.cancel?.(); } catch {}
+    return res.status === 206 || res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+export function buildJsApiEmbedUrl(videoId, startSec = 0) {
+  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
+    ? `&origin=${encodeURIComponent(window.location.origin)}`
+    : '';
+  const start = startSec > 2 ? `&start=${Math.floor(startSec)}` : '';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&modestbranding=1&enablejsapi=1${start}${origin}`;
+}
+
 export async function ytGetStream(videoId) {
   // 1. Try YouTube InnerTube clients directly (keeps 100% custom ClearTube player overlay!)
+  let fallbackDetails = null;
   const clients = [
     {
       client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 35, hl: 'en', gl: 'US' },
@@ -414,6 +444,7 @@ export async function ytGetStream(videoId) {
       });
       const sd = data?.streamingData;
       const details = data?.videoDetails || {};
+      if (details.title && !fallbackDetails) fallbackDetails = details;
       if (sd?.hlsManifestUrl) {
         return {
           ok: true,
@@ -431,41 +462,11 @@ export async function ytGetStream(videoId) {
       const muxed = (sd?.formats || []).filter((f) => f.url && (!f.mimeType || f.mimeType.includes('mp4')));
       if (muxed.length) {
         muxed.sort((a, b) => (b.height || 0) - (a.height || 0));
-        return {
-          ok: true,
-          mode: 'mp4',
-          videoId,
-          title: details.title || 'YouTube Video',
-          channel: details.author || 'YouTube',
-          channelId: details.channelId || '',
-          isLive: Boolean(details.isLive),
-          durationSec: Number(details.lengthSeconds) || 0,
-          thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          qualities: muxed.map((f) => ({ label: f.qualityLabel || `${f.height || 360}p`, height: Number(f.height) || 0, videoUrl: f.url, isHls: false }))
-        };
-      }
-      // Adaptive MP4 (avc1 video + mp4a audio) — unlocks 1080p60/720p60/480p/360p directly inside ClearTube's custom overlay!
-      const adap = sd?.adaptiveFormats || [];
-      let vStreams = adap.filter((f) => f.url && /video\/mp4/i.test(f.mimeType || '') && /avc1/i.test(f.mimeType || ''));
-      if (!vStreams.length) vStreams = adap.filter((f) => f.url && /video\/mp4/i.test(f.mimeType || ''));
-      const aStreams = adap.filter((f) => f.url && /audio\/mp4/i.test(f.mimeType || ''))
-        .sort((a, b) => ((b.itag === 140 ? 1 : 0) - (a.itag === 140 ? 1 : 0)) || ((b.bitrate || 0) - (a.bitrate || 0)));
-      const bestAudio = aStreams[0] || adap.find((f) => f.url && /^audio\//i.test(f.mimeType || ''));
-      if (vStreams.length && bestAudio?.url) {
-        const seenQ = new Set();
-        const qualities = [];
-        vStreams
-          .sort((a, b) => ((b.height || 0) - (a.height || 0)) || ((b.fps || 0) - (a.fps || 0)) || ((b.bitrate || 0) - (a.bitrate || 0)))
-          .forEach((f) => {
-            const label = f.qualityLabel || `${f.height || 360}p`;
-            if (seenQ.has(label)) return;
-            seenQ.add(label);
-            qualities.push({ label, height: Number(f.height) || 0, videoUrl: f.url, audioUrl: bestAudio.url, isHls: false, isAdaptive: true });
-          });
-        if (qualities.length) {
+        const okMid = await probeMidStreamOk(muxed[0].url, muxed[0].contentLength);
+        if (okMid) {
           return {
             ok: true,
-            mode: 'adaptive',
+            mode: 'mp4',
             videoId,
             title: details.title || 'YouTube Video',
             channel: details.author || 'YouTube',
@@ -473,9 +474,47 @@ export async function ytGetStream(videoId) {
             isLive: Boolean(details.isLive),
             durationSec: Number(details.lengthSeconds) || 0,
             thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-            audioUrl: bestAudio.url,
-            qualities
+            qualities: muxed.map((f) => ({ label: f.qualityLabel || `${f.height || 360}p`, height: Number(f.height) || 0, videoUrl: f.url, isHls: false }))
           };
+        }
+      }
+      // Adaptive MP4 — verify mid-stream 206 (avoids YouTube SABR 403 freeze on long/protected videos!)
+      const adap = sd?.adaptiveFormats || [];
+      let vStreams = adap.filter((f) => f.url && /video\/mp4/i.test(f.mimeType || '') && /avc1/i.test(f.mimeType || ''));
+      if (!vStreams.length) vStreams = adap.filter((f) => f.url && /video\/mp4/i.test(f.mimeType || ''));
+      const aStreams = adap.filter((f) => f.url && /audio\/mp4/i.test(f.mimeType || ''))
+        .sort((a, b) => ((b.itag === 140 ? 1 : 0) - (a.itag === 140 ? 1 : 0)) || ((b.bitrate || 0) - (a.bitrate || 0)));
+      const bestAudio = aStreams[0] || adap.find((f) => f.url && /^audio\//i.test(f.mimeType || ''));
+      if (vStreams.length && bestAudio?.url) {
+        const sorted = vStreams.sort((a, b) => ((b.height || 0) - (a.height || 0)) || ((b.fps || 0) - (a.fps || 0)) || ((b.bitrate || 0) - (a.bitrate || 0)));
+        const [vOk, aOk] = await Promise.all([
+          probeMidStreamOk(sorted[0].url, sorted[0].contentLength),
+          probeMidStreamOk(bestAudio.url, bestAudio.contentLength)
+        ]);
+        if (vOk && aOk) {
+          const seenQ = new Set();
+          const qualities = [];
+          sorted.forEach((f) => {
+            const label = f.qualityLabel || `${f.height || 360}p`;
+            if (seenQ.has(label)) return;
+            seenQ.add(label);
+            qualities.push({ label, height: Number(f.height) || 0, videoUrl: f.url, audioUrl: bestAudio.url, isHls: false, isAdaptive: true });
+          });
+          if (qualities.length) {
+            return {
+              ok: true,
+              mode: 'adaptive',
+              videoId,
+              title: details.title || 'YouTube Video',
+              channel: details.author || 'YouTube',
+              channelId: details.channelId || '',
+              isLive: Boolean(details.isLive),
+              durationSec: Number(details.lengthSeconds) || 0,
+              thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+              audioUrl: bestAudio.url,
+              qualities
+            };
+          }
         }
       }
     } catch {}
@@ -490,10 +529,10 @@ export async function ytGetStream(videoId) {
           ok: true,
           mode: 'hls',
           videoId,
-          title: p.title || 'YouTube Video',
-          channel: p.uploader || 'YouTube',
+          title: p.title || fallbackDetails?.title || 'YouTube Video',
+          channel: p.uploader || fallbackDetails?.author || 'YouTube',
           isLive: Boolean(p.livestream),
-          durationSec: Number(p.duration) || 0,
+          durationSec: Number(p.duration || fallbackDetails?.lengthSeconds) || 0,
           thumbnail: p.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
           qualities: [{ label: p.livestream ? 'LIVE' : 'Auto', videoUrl: p.hls, isHls: true }]
         };
@@ -505,10 +544,10 @@ export async function ytGetStream(videoId) {
           ok: true,
           mode: 'mp4',
           videoId,
-          title: p.title || 'YouTube Video',
-          channel: p.uploader || 'YouTube',
+          title: p.title || fallbackDetails?.title || 'YouTube Video',
+          channel: p.uploader || fallbackDetails?.author || 'YouTube',
           isLive: false,
-          durationSec: Number(p.duration) || 0,
+          durationSec: Number(p.duration || fallbackDetails?.lengthSeconds) || 0,
           thumbnail: p.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
           qualities: v.map((x) => ({ label: x.quality || '720p', videoUrl: x.url, isHls: false })),
           audioOnlyUrl: audio?.url || ''
@@ -517,16 +556,25 @@ export async function ytGetStream(videoId) {
     } catch {}
   }
 
-  // 3. Privacy-enhanced embed fallback (never a dead end!)
+  // 3. ClearTube Custom Overlay backed by YouTube JS API (controls=0, full D-pad & slider control, never 403-freezes!)
   return {
     ok: true,
-    mode: 'embed',
+    mode: 'jsapi',
     videoId,
-    title: 'YouTube Video',
-    channel: 'YouTube',
-    isLive: false,
+    title: fallbackDetails?.title || 'YouTube Video',
+    channel: fallbackDetails?.author || 'YouTube',
+    channelId: fallbackDetails?.channelId || '',
+    isLive: Boolean(fallbackDetails?.isLive || fallbackDetails?.isLiveContent),
+    durationSec: Number(fallbackDetails?.lengthSeconds) || 0,
     thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0`
+    embedUrl: buildJsApiEmbedUrl(videoId, 0),
+    qualities: [
+      { label: 'Auto', ytQ: 'default' },
+      { label: '1080p', ytQ: 'hd1080' },
+      { label: '720p', ytQ: 'hd720' },
+      { label: '480p', ytQ: 'large' },
+      { label: '360p', ytQ: 'medium' }
+    ]
   };
 }
 

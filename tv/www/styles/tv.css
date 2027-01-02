@@ -612,6 +612,81 @@ html, body {
 @keyframes ctIntroLoad { to { transform: scaleX(1); } }
 @keyframes ctIntroOut { to { opacity: 0; visibility: hidden; } }
 
+/* Built-In Firestick / TV D-Pad On-Screen Keyboard */
+.tv-kbd-card {
+  width: min(760px, 94vw);
+  background: var(--ct-surface);
+  border: 1.5px solid var(--ct-border-strong);
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tv-kbd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+.tv-kbd-preview {
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--ct-surface-2);
+  border: 1.5px solid var(--ct-border);
+  color: var(--ct-text);
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  word-break: break-all;
+}
+.tv-kbd-preview .tv-kbd-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.2em;
+  background: var(--ct-accent);
+  margin-left: 3px;
+}
+.tv-kbd-row {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 7px;
+}
+.tv-kbd-actions {
+  display: grid;
+  grid-template-columns: 2fr 1.2fr 1fr 1.4fr;
+  gap: 8px;
+}
+.tv-kbd-key {
+  height: 44px;
+  border-radius: 10px;
+  border: 1.5px solid var(--ct-border);
+  background: var(--ct-surface-2);
+  color: var(--ct-text);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tv-kbd-key.go {
+  background: var(--ct-accent);
+  border-color: var(--ct-accent);
+  color: #fff;
+}
+.tv-kbd-key.tv-focused, .tv-kbd-key:focus {
+  outline: none;
+  border-color: #fff;
+  background: var(--ct-accent-soft);
+  transform: scale(1.06);
+}
+.tv-kbd-key.go.tv-focused, .tv-kbd-key.go:focus {
+  background: var(--ct-accent);
+}
+
 /* Shorts */
 .tv-shorts-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
 .tv-short-card {
@@ -709,9 +784,22 @@ html, body {
   display: flex; flex-direction: column; gap: 10px; pointer-events: auto;
 }
 .scrub-track {
-  position: relative; width: 100%; height: 10px; border-radius: 99px;
+  position: relative; width: 100%; height: 12px; border-radius: 99px;
   background: rgba(255, 255, 255, 0.24); overflow: visible;
   touch-action: none; cursor: pointer;
+  border: 2px solid transparent;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.scrub-track.tv-focused, .scrub-track:focus {
+  outline: none;
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.36);
+  transform: scaleY(1.25);
+}
+.scrub-track.tv-focused .scrub-knob, .scrub-track:focus .scrub-knob {
+  width: 20px; height: 20px;
+  background: #fff;
+  box-shadow: 0 0 14px var(--ct-accent);
 }
 .scrub-sponsor { position: absolute; top: 0; bottom: 0; border-radius: 99px; opacity: 0.9; }
 .scrub-fill {

@@ -12,6 +12,8 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -30,6 +32,59 @@ import java.nio.charset.StandardCharsets;
 
 @CapacitorPlugin(name = "ClearTubeUpdater")
 public class ClearTubeUpdater extends Plugin {
+
+    @PluginMethod
+    public void exitApp(PluginCall call) {
+        try {
+            getActivity().runOnUiThread(() -> getActivity().finish());
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Exit failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void showKeyboard(PluginCall call) {
+        try {
+            getActivity().runOnUiThread(() -> {
+                View v = getBridge().getWebView();
+                if (v != null) {
+                    v.requestFocus();
+                    v.requestFocusFromTouch();
+                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT);
+                        imm.showSoftInput(v, InputMethodManager.SHOW_FORCED);
+                    }
+                }
+            });
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Show keyboard failed: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void hideKeyboard(PluginCall call) {
+        try {
+            getActivity().runOnUiThread(() -> {
+                View v = getBridge().getWebView();
+                if (v != null) {
+                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+                }
+            });
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Hide keyboard failed: " + e.getMessage());
+        }
+    }
 
     @PluginMethod
     public void getAppVersion(PluginCall call) {
