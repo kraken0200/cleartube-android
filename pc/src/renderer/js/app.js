@@ -882,12 +882,20 @@ function renderVideoCard(v) {
 
 // ---------------- Home Infinite Scroll ----------------
 async function loadMoreHomeVideos() {
-  if (!state.homeContinuation || state.homeLoadingMore) return;
+  if (state.homeLoadingMore) return;
+  const canRefillForYou = !state.searchQuery && hasBridge && typeof window.clearTube.engine.getForYou === 'function';
+  if (!state.homeContinuation && !canRefillForYou) return;
   state.homeLoadingMore = true;
   const btn = document.getElementById('btn-home-load-more');
   if (btn) { btn.disabled = true; btn.textContent = 'Loading more...'; }
   try {
-    const res = await window.clearTube.engine.searchMore(state.homeContinuation);
+    let res = null;
+    if (state.homeContinuation) {
+      res = await window.clearTube.engine.searchMore(state.homeContinuation);
+    }
+    if ((!res?.ok || !res.items?.length) && canRefillForYou) {
+      res = await window.clearTube.engine.getForYou(state.category === 'Live' ? 'live' : 'home', { sort: state.searchSort, date: state.searchDate, type: state.searchType });
+    }
     if (res?.ok && res.items?.length) {
       const seen = new Set(state.homeVideos.map((v) => v.videoId));
       const fresh = res.items.filter((v) => v.videoId && !seen.has(v.videoId));
@@ -902,12 +910,14 @@ async function loadMoreHomeVideos() {
       }
       const meta = document.getElementById('home-count-label');
       if (meta) meta.textContent = `${state.homeVideos.length} ad-free videos`;
-    } else state.homeContinuation = null;
+    } else if (!canRefillForYou) {
+      state.homeContinuation = null;
+    }
   } finally {
     state.homeLoadingMore = false;
     const bar = document.getElementById('home-load-more-bar');
     if (bar) {
-      if (state.homeContinuation) {
+      if (state.homeContinuation || canRefillForYou) {
         bar.innerHTML = `<button type="button" class="btn" id="btn-home-load-more">Load More Videos</button><div id="home-scroll-sentinel" style="height:1px;width:1px"></div>`;
         bar.querySelector('#btn-home-load-more')?.addEventListener('click', loadMoreHomeVideos);
         attachObserversForView('home');
@@ -979,7 +989,7 @@ function renderHomePane() {
       ${state.homeLoading && !state.homeVideos.length ? `<div class="yt-loading-card"><div class="yt-spinner"></div><div class="video-meta">Loading videos...</div></div>` : `<div class="video-grid" id="home-videos-grid">${state.homeVideos.map(renderVideoCard).join('')}</div>`}
 
       <div class="load-more-bar" id="home-load-more-bar">
-        ${state.homeContinuation ? `<button type="button" class="btn" id="btn-home-load-more">Load More Videos</button><div id="home-scroll-sentinel" style="height:1px;width:1px"></div>` : ''}
+        ${state.homeContinuation || (!state.searchQuery && state.homeVideos.length) ? `<button type="button" class="btn" id="btn-home-load-more">Load More Videos</button><div id="home-scroll-sentinel" style="height:1px;width:1px"></div>` : ''}
       </div>
     </div>
   `;

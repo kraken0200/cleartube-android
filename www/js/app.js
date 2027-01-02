@@ -277,8 +277,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.14',
-  localVersionCode: 42,
+  localVersion: '2.6.15',
+  localVersionCode: 43,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -607,6 +607,83 @@ function hideBrokenImgs(root) {
   root.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true }));
 }
 
+let homeObs = null;
+function attachHomeObs() {
+  if (homeObs) { homeObs.disconnect(); homeObs = null; }
+  const sent = document.getElementById('home-sentinel');
+  if (!sent || state.tab !== 'home' || state.homeLoading || state.homeQuery) return;
+  homeObs = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && state.tab === 'home' && !state.homeQuery) loadMoreHome();
+  }, { root: document.getElementById('m-stage'), rootMargin: '600px' });
+  homeObs.observe(sent);
+}
+
+function mobileHomeCardHtml(v) {
+  return `
+        <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}">
+          <div class="m-thumb">
+            <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
+            ${resumeOverlayHtml(v.videoId)}
+            ${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}
+          </div>
+          <div class="m-card-info">
+            <button type="button" class="m-ch-link" data-open-ch="${esc(v.channelId || v.channel)}" aria-label="${esc(v.channel)}">${avHtml(v.avatar, v.channel)}</button>
+            <div style="min-width:0;flex:1">
+              <h3 class="m-card-title">${esc(v.title)}</h3>
+              <div class="m-card-meta"><button type="button" class="m-ch-link" data-open-ch="${esc(v.channelId || v.channel)}">${esc(v.channel)}</button>${v.views ? ` · ${esc(v.views)}` : ''}${v.age ? ` · ${esc(v.age)}` : ''}</div>
+            </div>
+          </div>
+        </article>`;
+}
+
+function bindHomeCards(root) {
+  if (!root) return;
+  hideBrokenImgs(root);
+  root.querySelectorAll('[data-open-ch]').forEach((el) => el.onclick = (e) => { e.stopPropagation(); openChannelPage(el.dataset.openCh); });
+  root.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = (e) => {
+    if (e.target.closest('[data-open-ch]')) return;
+    openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh);
+  });
+}
+
+async function loadMoreHome() {
+  if (state.homeLoadingMore || state.homeLoading || state.homeQuery) return;
+  state.homeLoadingMore = true;
+  const btn = document.getElementById('home-load-more');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading more...'; }
+  try {
+    const seen = new Set((state.homeVideos || []).map((v) => v.videoId));
+    let list = [];
+    if (state.homeCat === 'All') {
+      const r = await fetchForYouFeed(store);
+      list = r.videos || [];
+    } else {
+      const mods = ['new', 'best', 'popular', '2026', 'top', 'highlights'];
+      const mod = mods[Math.floor(Math.random() * mods.length)];
+      const q = state.homeCat === 'Live' ? 'live stream now' : `${state.homeCat} videos ${mod}`;
+      const res = await ytSearch(q, { type: state.homeCat === 'Live' ? 'live' : 'all', limit: 24 });
+      list = store.showHomeShorts === true ? res : res.filter((v) => !v?.isShort && v?.duration !== 'SHORT' && !/\/shorts\//i.test(v?.url || ''));
+    }
+    const fresh = list.filter((v) => v?.videoId && !seen.has(v.videoId));
+    if (fresh.length) {
+      state.homeVideos = [...state.homeVideos, ...fresh];
+      const grid = document.getElementById('home-videos-grid');
+      if (grid) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = fresh.map(mobileHomeCardHtml).join('');
+        while (tmp.firstElementChild) grid.appendChild(tmp.firstElementChild);
+        bindHomeCards(grid);
+      }
+    }
+  } catch {}
+  finally {
+    state.homeLoadingMore = false;
+    const b = document.getElementById('home-load-more');
+    if (b) { b.disabled = false; b.textContent = 'Load More Videos'; }
+    attachHomeObs();
+  }
+}
+
 // ---------------- HOME ----------------
 function renderHome() {
   const pane = document.getElementById('pane-home');
@@ -642,23 +719,12 @@ function renderHome() {
             <button type="button" class="m-ch-feat-sub ${subbed ? 'subbed' : ''}" data-feat-sub="${esc(c.channelId)}">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
           </div>`;
       }).join('')}</div>` : ''}
-      <div class="m-grid">${state.homeVideos.map((v) => `
-        <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}">
-          <div class="m-thumb">
-            <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
-            ${resumeOverlayHtml(v.videoId)}
-            ${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}
-          </div>
-          <div class="m-card-info">
-            <button type="button" class="m-ch-link" data-open-ch="${esc(v.channelId || v.channel)}" aria-label="${esc(v.channel)}">${avHtml(v.avatar, v.channel)}</button>
-            <div style="min-width:0;flex:1">
-              <h3 class="m-card-title">${esc(v.title)}</h3>
-              <div class="m-card-meta"><button type="button" class="m-ch-link" data-open-ch="${esc(v.channelId || v.channel)}">${esc(v.channel)}</button>${v.views ? ` · ${esc(v.views)}` : ''}${v.age ? ` · ${esc(v.age)}` : ''}</div>
-            </div>
-          </div>
-        </article>`).join('')}</div>`}
+      <div class="m-grid" id="home-videos-grid">${state.homeVideos.map(mobileHomeCardHtml).join('')}</div>
+      ${!state.homeQuery && state.homeVideos.length ? `<div style="text-align:center;padding:16px 0 24px"><button type="button" class="m-pill-btn" id="home-load-more">Load More Videos</button><div id="home-sentinel" style="height:2px"></div></div>` : ''}`}
   `;
   hideBrokenImgs(pane);
+  pane.querySelector('#home-load-more')?.addEventListener('click', loadMoreHome);
+  attachHomeObs();
   pane.querySelector('#home-back')?.addEventListener('click', goBack);
   pane.querySelector('#home-reset')?.addEventListener('click', goHome);
   pane.querySelector('#home-upd-btn')?.addEventListener('click', () => switchTab('settings'));
@@ -3366,9 +3432,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.14',
+  version: '2.6.15',
   headline: "What's New in ClearTube",
   added: [
+    'Infinite scrolling restored on Home across Mobile, Tablet, iOS, TV & PC — keeps loading fresh videos as you scroll',
     'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
     'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
     'Offline Video Downloads — tap Download on any video to save it and watch anytime in Library with zero internet',

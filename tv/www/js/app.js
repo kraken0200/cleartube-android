@@ -217,7 +217,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.13', localVersionCode: 42, latestVersion: '',
+  localVersion: '2.3.14', localVersionCode: 43, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -452,6 +452,55 @@ function bindYtCards(root) {
   });
 }
 
+let homeObs = null;
+function attachHomeObs() {
+  if (homeObs) { homeObs.disconnect(); homeObs = null; }
+  const sent = document.getElementById('tv-home-sentinel');
+  if (!sent || state.tab !== 'home') return;
+  homeObs = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && state.tab === 'home') loadMoreHome();
+  }, { root: document.getElementById('tv-stage-scroll'), rootMargin: '600px' });
+  homeObs.observe(sent);
+}
+
+async function loadMoreHome() {
+  if (state.homeLoadingMore) return;
+  state.homeLoadingMore = true;
+  const btn = document.getElementById('tv-home-more-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading more...'; }
+  try {
+    const seen = new Set((state.homeVideos || []).map((v) => v.videoId));
+    let list = [];
+    if (state.homeCat === 'All') {
+      const r = await fetchForYouFeed(store);
+      list = r.videos || [];
+    } else {
+      const mods = ['new', 'best', 'popular', '2026', 'top', 'highlights'];
+      const mod = mods[Math.floor(Math.random() * mods.length)];
+      const q = state.homeCat === 'Live' ? 'live stream now' : `${state.homeCat} videos ${mod}`;
+      const res = await ytSearch(q, { type: state.homeCat === 'Live' ? 'live' : 'all', limit: 24 });
+      list = store.showHomeShorts === true ? res : res.filter((v) => !v?.isShort && v?.duration !== 'SHORT' && !/\/shorts\//i.test(v?.url || ''));
+    }
+    const fresh = list.filter((v) => v?.videoId && !seen.has(v.videoId));
+    if (fresh.length) {
+      state.homeVideos = [...state.homeVideos, ...fresh];
+      const grid = document.getElementById('tv-home-grid');
+      if (grid) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = fresh.map(ytCardHtml).join('');
+        while (tmp.firstElementChild) grid.appendChild(tmp.firstElementChild);
+        bindYtCards(grid);
+      }
+    }
+  } catch {}
+  finally {
+    state.homeLoadingMore = false;
+    const b = document.getElementById('tv-home-more-btn');
+    if (b) { b.disabled = false; b.textContent = 'Load More Videos'; }
+    attachHomeObs();
+  }
+}
+
 function renderHome() {
   const pane = document.getElementById('pane-home');
   const rec = state.homeRecs;
@@ -470,9 +519,11 @@ function renderHome() {
       <button type="button" class="chip dashed tv-focusable" id="tv-home-shuffle">↻ Shuffle New</button>
       ${(rec.basis || []).map((b) => `<button type="button" class="chip dashed tv-focusable" data-hq="${esc(b)}">${esc(b)}</button>`).join('')}
     </div>
-    ${state.homeVideos.length ? `<div class="video-grid">${state.homeVideos.map(ytCardHtml).join('')}</div>` : `<div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free discovery feed...</div>`}
+    ${state.homeVideos.length ? `<div class="video-grid" id="tv-home-grid">${state.homeVideos.map(ytCardHtml).join('')}</div><div style="text-align:center;padding:24px"><button type="button" class="chip tv-focusable" id="tv-home-more-btn">Load More Videos</button><div id="tv-home-sentinel" style="height:2px"></div></div>` : `<div class="tv-loading"><div class="tv-spinner"></div>Loading ad-free discovery feed...</div>`}
   `;
   bindYtCards(pane);
+  pane.querySelector('#tv-home-more-btn')?.addEventListener('click', loadMoreHome);
+  attachHomeObs();
   pane.querySelector('#tv-home-upd')?.addEventListener('click', () => switchTab('settings', true));
   pane.querySelector('#tv-home-shuffle')?.addEventListener('click', () => loadHome('All'));
   pane.querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => loadHome(b.dataset.cat));
@@ -2879,9 +2930,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.13',
+  version: '2.3.14',
   headline: "What's New in ClearTube TV",
   added: [
+    'Infinite scrolling restored on Home — keeps loading fresh videos as you scroll down',
     'Fixed scrolling back up on Twitch pages & profiles (D-pad Up stays inside the page so Following / Back / Follow are always reachable)',
     'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
     'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
