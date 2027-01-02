@@ -217,6 +217,84 @@ function walkVideos(node, out = [], seen = new Set()) {
   return out;
 }
 
+function parseSubCount(txt) {
+  const s = String(txt || '').replace(/,/g, '').trim();
+  const m = s.match(/([\d.]+)\s*([KMB])?/i);
+  if (!m) return 0;
+  let n = parseFloat(m[1]) || 0;
+  const u = (m[2] || '').toUpperCase();
+  if (u === 'K') n *= 1e3;
+  else if (u === 'M') n *= 1e6;
+  else if (u === 'B') n *= 1e9;
+  return n;
+}
+
+function normThumbUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (s.startsWith('//')) return `https:${s}`;
+  return s;
+}
+
+function walkChannels(node, out = [], seen = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) walkChannels(x, out, seen); return out; }
+  if (node.channelRenderer) {
+    const c = node.channelRenderer;
+    const channelId = c.channelId || '';
+    if (channelId && !seen.has(channelId)) {
+      seen.add(channelId);
+      const t1 = c.subscriberCountText?.simpleText || '';
+      const t2 = c.videoCountText?.simpleText || '';
+      const subText = /subscriber/i.test(t2) ? t2 : (/subscriber/i.test(t1) ? t1 : '');
+      const handleRaw = /^@/.test(t1) ? t1 : (/^@/.test(t2) ? t2 : (c.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl || '').replace(/^\/+/, ''));
+      const handle = handleRaw && !handleRaw.startsWith('channel/') ? (handleRaw.startsWith('@') ? handleRaw : `@${handleRaw}`) : '';
+      const subCount = parseSubCount(subText);
+      const verified = (c.ownerBadges || []).some((b) => /VERIFIED/i.test(b?.metadataBadgeRenderer?.style || ''));
+      // Only show big/notable channels (verified badge or 100K+ subscribers)
+      if (verified || subCount >= 100000) {
+        const thumbs = c.thumbnail?.thumbnails || [];
+        const avatar = normThumbUrl(thumbs[thumbs.length - 1]?.url || thumbs[0]?.url || '');
+        const desc = (c.descriptionSnippet?.runs || []).map((r) => r.text || '').join('').trim();
+        out.push({
+          channelId,
+          name: c.title?.simpleText || (c.title?.runs || []).map((r) => r.text).join('') || 'Channel',
+          handle,
+          subscribers: subText,
+          subCount,
+          verified,
+          avatar,
+          description: desc
+        });
+      }
+    }
+    return out;
+  }
+  for (const k of Object.keys(node)) walkChannels(node[k], out, seen);
+  return out;
+}
+
+export async function ytSearchWithChannels(query, opts = {}) {
+  const limit = opts.limit || 24;
+  const cacheKey = `ytc:${query}:${opts.type || 'all'}:${limit}`;
+  const cached = cacheGet(cacheKey);
+  if (cached) return cached;
+  const body = { context: YT_CTX, query: String(query || 'popular videos today') };
+  if (opts.params) body.params = opts.params;
+  else if (opts.type === 'short') body.params = 'EgIYAQ%3D%3D';
+  else if (opts.type === 'live') body.params = 'EgJAAQ%3D%3D';
+  const json = await httpJson('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const videos = walkVideos(json).slice(0, limit);
+  const channels = walkChannels(json).slice(0, 2);
+  const out = { videos, channels };
+  if (videos.length || channels.length) cacheSet(cacheKey, out);
+  return out;
+}
+
 export async function ytSearch(query, opts = {}) {
   const cacheKey = `yt:${query}:${opts.type || 'all'}:${opts.limit || 24}`;
   const cached = cacheGet(cacheKey);

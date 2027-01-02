@@ -1,5 +1,5 @@
 import {
-  ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments, buildJsApiEmbedUrl,
+  ytSearch, ytSearchWithChannels, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments, buildJsApiEmbedUrl,
   getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream, twitchGetVod,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
@@ -219,6 +219,7 @@ const state = {
   homeCat: 'All',
   homeQuery: '',
   homeVideos: [],
+  searchChannels: [],
   homeRecs: { personalized: false, basis: [] },
   homeLoading: false,
   shortsVideos: [],
@@ -554,6 +555,7 @@ function goHome() {
   document.getElementById('m-suggest-drop')?.classList.remove('open');
   state.homeQuery = '';
   state.homeCat = 'All';
+  state.searchChannels = [];
   document.getElementById('m-search-input').value = '';
   state.stack = [];
   switchTab('home', false);
@@ -584,6 +586,21 @@ function renderHome() {
     </div>
     <div class="m-chips">${chips}</div>
     ${state.homeLoading ? `<div class="m-loading"><div class="m-spinner"></div>Loading videos...</div>` : `
+      ${state.homeQuery && (state.searchChannels || []).length ? `<div class="m-ch-search-list">${state.searchChannels.map((c) => {
+        const subbed = isSubscribed(c.channelId);
+        const meta = [c.handle, c.subscribers].filter(Boolean).join(' • ');
+        const vBadge = c.verified ? `<svg class="m-verified" viewBox="0 0 24 24" width="15" height="15" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M9.6 15.8L6.2 12.4l1.4-1.4 2 2 6.8-6.8 1.4 1.4-8.2 8.2z" fill="#0b0d12"/></svg>` : '';
+        return `
+          <div class="m-ch-feat-card" data-feat-ch="${esc(c.channelId)}">
+            <div class="m-ch-feat-av">${c.avatar ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<span>${esc((c.name || '?')[0].toUpperCase())}</span>`}</div>
+            <div class="m-ch-feat-info">
+              <div class="m-ch-feat-name">${esc(c.name)}${vBadge}</div>
+              ${meta ? `<div class="m-ch-feat-meta">${esc(meta)}</div>` : ''}
+              ${c.description ? `<div class="m-ch-feat-desc">${esc(c.description)}</div>` : ''}
+            </div>
+            <button type="button" class="m-ch-feat-sub ${subbed ? 'subbed' : ''}" data-feat-sub="${esc(c.channelId)}">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
+          </div>`;
+      }).join('')}</div>` : ''}
       <div class="m-grid">${state.homeVideos.map((v) => `
         <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}">
           <div class="m-thumb">
@@ -606,6 +623,18 @@ function renderHome() {
   pane.querySelector('#home-shuffle')?.addEventListener('click', () => loadHome('All'));
   pane.querySelectorAll('[data-cat]').forEach((b) => b.addEventListener('click', () => loadHome(b.dataset.cat)));
   pane.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => searchHome(b.dataset.q)));
+  pane.querySelectorAll('[data-feat-sub]').forEach((btn) => btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const ch = (state.searchChannels || []).find((x) => x.channelId === btn.dataset.featSub);
+    if (!ch) return;
+    const nowSubbed = toggleSub({ channelId: ch.channelId, name: ch.name, avatar: ch.avatar, handle: ch.handle });
+    btn.classList.toggle('subbed', nowSubbed);
+    btn.textContent = nowSubbed ? 'Subscribed ✓' : 'Subscribe';
+  }));
+  pane.querySelectorAll('[data-feat-ch]').forEach((el) => el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-feat-sub]')) return;
+    openChannelPage(el.dataset.featCh);
+  }));
   pane.querySelectorAll('[data-open-ch]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); openChannelPage(el.dataset.openCh); }));
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', (e) => {
     if (e.target.closest('[data-open-ch]')) return;
@@ -616,6 +645,7 @@ function renderHome() {
 async function loadHome(cat = 'All') {
   state.homeCat = cat;
   state.homeQuery = '';
+  state.searchChannels = [];
   state.homeLoading = true;
   renderHome();
   try {
@@ -646,10 +676,15 @@ async function searchHome(query) {
   store.searchHistory = [q, ...(store.searchHistory || []).filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12);
   saveStore();
   state.homeQuery = q;
+  state.searchChannels = [];
   state.homeLoading = true;
   switchTab('home');
   renderHome();
-  try { state.homeVideos = await ytSearch(q, { limit: 24 }); }
+  try {
+    const res = await ytSearchWithChannels(q, { limit: 24 });
+    state.homeVideos = res.videos;
+    state.searchChannels = res.channels;
+  }
   catch (e) { toast(`Search error: ${e.message}`); }
   finally { state.homeLoading = false; renderHome(); }
 }
@@ -2911,6 +2946,7 @@ const WHATS_NEW = {
   version: '2.6.4',
   headline: "What's New in ClearTube",
   added: [
+    'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
     'Auto update check every time you open with an Update Now / Later popup',
     'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right when opening the app',
     'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across Android, iOS & TV',

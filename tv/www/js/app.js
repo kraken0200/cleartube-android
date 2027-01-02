@@ -1,5 +1,5 @@
 import {
-  ytSearch, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments, buildJsApiEmbedUrl,
+  ytSearch, ytSearchWithChannels, ytSuggest, ytGetStream, ytGetAudioUrl, getSponsorSegments, buildJsApiEmbedUrl,
   getRecommendedQueries, fetchForYouFeed, ytmSearch, twitchBrowse, twitchSearch, twitchGetChannel, twitchGetStream, twitchGetVod,
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
@@ -188,7 +188,7 @@ const avHtml = (src, name, isTw = false) => {
 
 const state = {
   tab: 'home', tabStack: [], homeCat: 'All', homeVideos: [], homeRecs: { personalized: false, basis: [] },
-  searchQuery: '', searchResults: [], searchSugs: [], shortsVideos: [],
+  searchQuery: '', searchResults: [], searchChannels: [], searchSugs: [], shortsVideos: [],
   musicQuery: '', musicTab: 'search', musicTracks: [], musicQueue: [], musicIdx: -1, musicCur: null,
   activePlId: null, channelPage: null, channelTab: 'videos', channelLoading: false,
   subsFeed: [], subsCursors: [], subsFeedLoading: false, subsLoadingMore: false,
@@ -577,9 +577,34 @@ function renderSearch() {
     ${store.searchHistory.length ? `<div class="tv-sec-title">Recent Searches</div><div class="chips-row">${store.searchHistory.slice(0, 8).map((s) => `<button type="button" class="chip tv-focusable" data-sq="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
     <div class="tv-sec-title">Quick Picks</div>
     <div class="chips-row">${QUICK_SEARCHES.map((s) => `<button type="button" class="chip dashed tv-focusable" data-sq="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+    ${(state.searchChannels || []).length ? `<div class="tv-sec-title">Channels</div><div class="tv-ch-search-list">${state.searchChannels.map((c) => {
+      const subbed = isSubscribed(c.channelId);
+      const meta = [c.handle, c.subscribers].filter(Boolean).join(' • ');
+      const vBadge = c.verified ? `<svg class="tv-verified" viewBox="0 0 24 24" width="18" height="18" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M9.6 15.8L6.2 12.4l1.4-1.4 2 2 6.8-6.8 1.4 1.4-8.2 8.2z" fill="#0b0d12"/></svg>` : '';
+      return `
+        <div class="tv-ch-feat-row">
+          <button type="button" class="tv-ch-feat-card tv-focusable" data-feat-ch="${esc(c.channelId)}">
+            <div class="tv-ch-feat-av">${c.avatar ? `<img src="${esc(c.avatar)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : `<span>${esc((c.name || '?')[0].toUpperCase())}</span>`}</div>
+            <div class="tv-ch-feat-info">
+              <div class="tv-ch-feat-name">${esc(c.name)}${vBadge}</div>
+              ${meta ? `<div class="tv-ch-feat-meta">${esc(meta)}</div>` : ''}
+              ${c.description ? `<div class="tv-ch-feat-desc">${esc(c.description)}</div>` : ''}
+            </div>
+          </button>
+          <button type="button" class="tv-ch-feat-sub tv-focusable ${subbed ? 'subbed' : ''}" data-feat-sub="${esc(c.channelId)}">${subbed ? 'Subscribed ✓' : 'Subscribe'}</button>
+        </div>`;
+    }).join('')}</div>` : ''}
     ${state.searchResults.length ? `<div class="tv-sec-title">Results (${state.searchResults.length})</div><div class="video-grid">${state.searchResults.map(ytCardHtml).join('')}</div>` : ''}
   `;
   bindYtCards(pane);
+  pane.querySelectorAll('[data-feat-ch]').forEach((el) => el.onclick = () => openChannelPage(el.dataset.featCh, 'videos'));
+  pane.querySelectorAll('[data-feat-sub]').forEach((btn) => btn.onclick = () => {
+    const ch = (state.searchChannels || []).find((x) => x.channelId === btn.dataset.featSub);
+    if (!ch) return;
+    const nowSubbed = toggleSub({ channelId: ch.channelId, name: ch.name, avatar: ch.avatar, handle: ch.handle });
+    btn.classList.toggle('subbed', nowSubbed);
+    btn.textContent = nowSubbed ? 'Subscribed ✓' : 'Subscribe';
+  });
   const inp = pane.querySelector('#tv-search-input');
   pane.querySelector('#tv-search-kbd')?.addEventListener('click', () => openTvKeyboard(inp, (q) => runTvSearch(q), 'Search YouTube, Music & Twitch'));
   pane.querySelector('#tv-search-form')?.addEventListener('submit', (e) => {
@@ -600,9 +625,13 @@ async function runTvSearch(query) {
   state.searchQuery = q;
   store.searchHistory = [q, ...store.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12);
   saveStore();
-  try { state.searchResults = await ytSearch(q, { limit: 24 }); } catch (e) { toast(e.message); }
+  try {
+    const res = await ytSearchWithChannels(q, { limit: 24 });
+    state.searchResults = res.videos;
+    state.searchChannels = res.channels;
+  } catch (e) { toast(e.message); }
   renderSearch();
-  setTimeout(() => focusFirst(document.querySelector('#pane-search .video-grid') || document.getElementById('pane-search')), 50);
+  setTimeout(() => focusFirst(document.querySelector('#pane-search .tv-ch-search-list') || document.querySelector('#pane-search .video-grid') || document.getElementById('pane-search')), 50);
 }
 
 // ---------------- SHORTS ----------------
@@ -2554,6 +2583,7 @@ const TV_WHATS_NEW = {
   version: '2.3.4',
   headline: "What's New in ClearTube TV",
   added: [
+    'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
     'Auto update check every time you open with an Update Now / Later popup',
     'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right on startup',
     'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across TV, Phone & iOS',
