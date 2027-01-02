@@ -1562,8 +1562,8 @@ function renderWatchPane() {
                 <span class="pill-action" style="cursor:default">${icon('thumbsUp')}<span>${escapeHtml(s.likesText || '0')}</span></span>
                 ${state.dislikes ? `<span class="pill-action" style="cursor:default">${icon('thumbsDown')}<span class="dislike-count">${escapeHtml(state.dislikes.formattedDislikes)}</span></span>` : ''}
                 <button type="button" class="pill-action" id="btn-watch-save">${icon('bookmark')}<span>${saved ? 'Saved ✓' : 'Save'}</span></button>
-                <button type="button" class="pill-action" id="btn-watch-dl" title="Download MP4">${icon('download')}<span>MP4</span></button>
-                <button type="button" class="pill-action" id="btn-watch-dl-audio" title="Download Audio M4A">${icon('headphones')}<span>M4A</span></button>
+                <button type="button" class="pill-action" id="btn-watch-dl" title="Download video for offline watching">${icon('download')}<span>Download</span></button>
+                <button type="button" class="pill-action" id="btn-watch-dl-audio" title="Download audio for offline listening">${icon('headphones')}<span>Audio</span></button>
                 <button type="button" class="pill-action" id="btn-watch-share">${icon('share')}<span>Share</span></button>
               </div>
             </div>

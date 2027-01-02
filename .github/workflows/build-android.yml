@@ -259,8 +259,8 @@ jobs:
           p = pathlib.Path("ios/App/App/Info.plist")
           data = plistlib.loads(p.read_bytes())
           data["CFBundleDisplayName"] = "ClearTube"
-          data["CFBundleShortVersionString"] = "2.6.10"
-          data["CFBundleVersion"] = "38"
+          data["CFBundleShortVersionString"] = "2.6.11"
+          data["CFBundleVersion"] = "39"
           data["NSAppTransportSecurity"] = {"NSAllowsArbitraryLoads": True}
           data["UIRequiresFullScreen"] = False
           data["UILaunchStoryboardName"] = "LaunchScreen"
@@ -421,12 +421,12 @@ jobs:
         run: |
           cat <<EOF > version.json
           {
-            "androidVersion": "2.6.10",
-            "androidVersionCode": 38,
+            "androidVersion": "2.6.11",
+            "androidVersionCode": 39,
             "tvVersion": "2.3.10",
             "tvVersionCode": 39,
-            "iosVersion": "2.6.10",
-            "pcVersion": "2.8.6",
+            "iosVersion": "2.6.11",
+            "pcVersion": "2.8.7",
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
             "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
             "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk",
@@ -446,17 +446,17 @@ jobs:
             Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with **VOD playback**, **profile search**, Live DVR rewind, real-time Twitch chat, and **in-app auto-updater & ad-blocker rules**!).
 
             ### Direct Download Links
-            - **Android Phone / Tablet APK (`v2.6.10`):**
+            - **Android Phone / Tablet APK (`v2.6.11`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk
             - **Google TV / Onn 4K APK (`v2.3.10`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk
             - **Amazon Firestick APK (`v2.3.10`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk
-            - **Apple iPhone / iPad IPA (`v2.6.10`, Unsigned — install via AltStore / SideStore / Sideloadly):**
+            - **Apple iPhone / iPad IPA (`v2.6.11`, Unsigned — install via AltStore / SideStore / Sideloadly):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa
-            - **Windows PC Installer (`v2.8.6`):**
+            - **Windows PC Installer (`v2.8.7`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Setup.exe
-            - **Windows PC Portable (`v2.8.6`):**
+            - **Windows PC Portable (`v2.8.7`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Portable.exe
           files: |
             ClearTube-Android.apk

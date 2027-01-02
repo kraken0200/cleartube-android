@@ -24,6 +24,7 @@ const M_ICONS = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
   save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
+  download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>'
 };
 
@@ -276,8 +277,11 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.10',
-  localVersionCode: 38,
+  localVersion: '2.6.11',
+  localVersionCode: 39,
+  offlineList: [],
+  offlineDownloadingId: '',
+  offlinePct: -1,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -1487,6 +1491,92 @@ async function loadMoreTwitch() {
 }
 
 // ---------------- WATCH OVERLAY (YouTube & Twitch + Live DVR!) ----------------
+async function loadOfflineList() {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  if (!plugin?.listOffline) return;
+  try {
+    const r = await plugin.listOffline();
+    state.offlineList = Array.isArray(r?.items) ? r.items : [];
+  } catch {}
+}
+
+function findOfflineVideo(videoId) {
+  return (state.offlineList || []).find((x) => x.videoId === videoId) || null;
+}
+
+function fmtBytesMb(bytes) {
+  const mb = (Number(bytes) || 0) / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round((Number(bytes) || 0) / 1024))} KB`;
+}
+
+async function startOfflineDownload(s) {
+  const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+  if (!plugin?.downloadOffline) {
+    toast('Offline downloads work inside the Android Phone / Tablet APK.');
+    return;
+  }
+  if (!s?.videoId) return;
+  const existing = findOfflineVideo(s.videoId);
+  if (existing) { toast('Already saved offline! Open Library to watch or delete.'); return; }
+  if (state.offlineDownloadingId) { toast('Another download is already running...'); return; }
+
+  const pickDirectMp4 = (qs = []) => qs.find((q) => q?.videoUrl && q.videoUrl.startsWith('https://') && !q.isHls && !q.isAdaptive && (q.height || 0) <= 720)
+    || qs.find((q) => q?.videoUrl && q.videoUrl.startsWith('https://') && !q.isHls && !q.isAdaptive);
+
+  let targetQ = pickDirectMp4(s.qualities || []);
+  if (!targetQ) {
+    toast('Preparing offline video...');
+    try {
+      const fresh = await ytGetStream(s.videoId);
+      targetQ = pickDirectMp4(fresh?.qualities || []);
+    } catch {}
+  }
+  if (!targetQ?.videoUrl) {
+    toast('This video cannot be downloaded directly (protected stream).');
+    return;
+  }
+
+  state.offlineDownloadingId = s.videoId;
+  state.offlinePct = 0;
+  const btn = document.getElementById('w-dl');
+  if (btn) btn.innerHTML = `${M_ICONS.download}<span>0%</span>`;
+  let listener = null;
+  try {
+    listener = await plugin.addListener?.('offlineProgress', (ev) => {
+      if (ev?.videoId !== s.videoId) return;
+      state.offlinePct = Number(ev.percent) || 0;
+      const b = document.getElementById('w-dl');
+      if (b) b.innerHTML = `${M_ICONS.download}<span>${state.offlinePct}%</span>`;
+    });
+    const r = await plugin.downloadOffline({
+      videoId: s.videoId,
+      url: targetQ.videoUrl,
+      title: s.title || 'Video',
+      channel: s.channel || '',
+      thumbnail: s.thumbnail || `https://i.ytimg.com/vi/${s.videoId}/mqdefault.jpg`,
+      duration: s.durationSec ? fmtTime(s.durationSec) : '',
+      durationSec: Math.floor(Number(s.durationSec) || 0)
+    });
+    if (r?.ok) {
+      await loadOfflineList();
+      toast('Saved offline! Watch anytime in Library.');
+    }
+  } catch (e) {
+    toast(e?.message || 'Offline download failed.');
+  } finally {
+    listener?.remove?.();
+    state.offlineDownloadingId = '';
+    state.offlinePct = -1;
+    const b = document.getElementById('w-dl');
+    if (b) {
+      const saved = Boolean(findOfflineVideo(s.videoId));
+      b.classList.toggle('primary', saved);
+      b.innerHTML = `${M_ICONS.download}<span>${saved ? 'Saved Offline ✓' : 'Download'}</span>`;
+    }
+    if (state.tab === 'library') renderLibrary();
+  }
+}
+
 async function openYtVideo(videoId, title = '', channel = '', opts = {}) {
   const keepMini = Boolean(opts?.keepMini);
   destroyMedia();
@@ -1506,6 +1596,32 @@ async function openYtVideo(videoId, title = '', channel = '', opts = {}) {
   const isGeneric = (x, bad) => !x || bad.includes(String(x).trim().toLowerCase());
   const cleanTitle = !isGeneric(title, ['youtube video', 'video', 'youtube']) ? title : '';
   const cleanCh = !isGeneric(channel, ['youtube', 'shorts']) ? channel : '';
+
+  const offlineHit = findOfflineVideo(videoId);
+  if (offlineHit?.filePath && window.Capacitor?.convertFileSrc) {
+    const localUrl = window.Capacitor.convertFileSrc(offlineHit.filePath);
+    const resumeSec = getSavedResumeTime(videoId);
+    state.watchItem = {
+      videoId,
+      title: offlineHit.title || cleanTitle || 'Offline Video',
+      channel: offlineHit.channel || cleanCh || 'Saved Offline',
+      channelId: '',
+      thumbnail: offlineHit.thumbnail || `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+      durationSec: Number(offlineHit.durationSec) || 0,
+      resumeSec,
+      isLive: false,
+      isOffline: true,
+      mode: 'direct',
+      qualities: [{ label: 'Offline', videoUrl: localUrl, isHls: false, isAdaptive: false }],
+      description: 'Playing locally from ClearTube Offline Downloads — zero internet needed!',
+      comments: [],
+      commentsLoading: false
+    };
+    state.watchSource = 'yt';
+    state.watchQualityIdx = 0;
+    renderWatch();
+    return;
+  }
 
   try {
     const [stream, segs, meta] = await Promise.all([
@@ -1869,6 +1985,7 @@ function renderWatch() {
           ? `<button type="button" class="m-btn ${isFollowed ? '' : 'tw'}" id="w-follow">${isFollowed ? 'Following ✓' : 'Follow'}</button><button type="button" class="m-btn" id="w-tw-prof">Profile</button>`
           : `<button type="button" class="m-btn ${isSaved ? '' : 'primary'}" id="w-save">${M_ICONS.save}<span>${isSaved ? 'Saved' : 'Watch Later'}</span></button>`}
         ${s.qualities?.length > 1 ? `<select class="m-btn" id="w-q-bar" style="padding:0 12px;height:36px">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>Quality: ${esc(q.label)}</option>`).join('')}</select>` : ''}
+        ${!isTw && !s.isLive ? `<button type="button" class="m-btn ${findOfflineVideo(s.videoId) ? 'primary' : ''}" id="w-dl">${M_ICONS.download}<span>${state.offlineDownloadingId === s.videoId ? `${Math.max(0, state.offlinePct)}%` : findOfflineVideo(s.videoId) ? 'Saved Offline ✓' : 'Download'}</span></button>` : ''}
         ${!isTw && !s.isLive ? `<button type="button" class="m-btn ${store.autoPlay !== false ? 'primary' : ''}" id="w-autoplay">${store.autoPlay !== false ? 'Autoplay ON' : 'Autoplay OFF'}</button>` : ''}
         <button type="button" class="m-btn" id="w-share">${M_ICONS.share}<span>Share</span></button>
       </div>
@@ -1980,6 +2097,7 @@ function renderWatch() {
     pane.addEventListener('pointerup', endMiniDrag);
     pane.addEventListener('pointercancel', endMiniDrag);
   }
+  pane.querySelector('#w-dl')?.addEventListener('click', () => startOfflineDownload(s));
   pane.querySelector('#w-share')?.addEventListener('click', () => {
     const url = isTw ? `https://www.twitch.tv/${s.login}` : `https://www.youtube.com/watch?v=${s.videoId}`;
     navigator.clipboard?.writeText(url).catch(() => {});
@@ -2687,6 +2805,13 @@ function renderLibrary() {
         <button type="button" class="m-pill-btn" id="lib-open-set">⚙ Settings</button>
       </div>
     </div>
+    <div class="m-sec-head"><span>Offline Downloads (${(state.offlineList || []).length})</span></div>
+    ${(state.offlineList || []).length ? `<div class="m-hist-grid" style="margin-bottom:12px">${state.offlineList.map((v) => {
+      const p = store.watchProgress?.[v.videoId];
+      const pct = p?.duration > 0 ? Math.min(100, Math.round((p.time / p.duration) * 100)) : 0;
+      const resume = getSavedResumeTime(v.videoId);
+      return `<article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel)}"><div class="m-hist-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async"><span class="m-badge" style="left:8px;right:auto;background:rgba(34,197,94,0.9)">Offline</span>${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}${pct > 0 ? `<div class="m-prog-track"><div class="m-prog-fill" style="width:${pct}%"></div></div>` : ''}</div><div style="padding:2px 2px 0;display:flex;align-items:flex-start;gap:6px"><div style="flex:1;min-width:0"><div class="m-card-title">${esc(v.title)}</div><div class="m-card-meta">${esc(fmtBytesMb(v.sizeBytes))}${resume ? ` · Resume ${fmtTime(resume)}` : ''}</div></div><button type="button" class="m-pill-btn" data-off-del="${esc(v.videoId)}" style="height:26px;padding:0 8px;font-size:0.7rem">×</button></div></article>`;
+    }).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:12px">Tap Download on any video to watch offline without internet.</div>`}
     <div class="m-sec-head"><span>Watch Later (${store.watchLater.length})</span></div>
     ${store.watchLater.length ? `<div class="m-hist-grid">${store.watchLater.map((v) => {
       const p = store.watchProgress?.[v.videoId];
@@ -2741,7 +2866,24 @@ function renderLibrary() {
     store.history = [...fresh, ...(store.history || [])].slice(0, 200);
     saveStore(); toast(`Imported ${fresh.length} watched videos! For You updated.`); renderLibrary();
   });
-  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
+  pane.querySelectorAll('[data-off-del]').forEach((btn) => btn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const vid = btn.dataset.offDel;
+    const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+    if (btn.dataset.arm !== '1') {
+      btn.dataset.arm = '1'; btn.textContent = 'Del?'; btn.style.background = '#dc2626'; btn.style.color = '#fff';
+      setTimeout(() => { if (btn.dataset.arm === '1') { btn.dataset.arm = '0'; btn.textContent = '×'; btn.style.background = ''; btn.style.color = ''; } }, 3500);
+      return;
+    }
+    try { await plugin?.deleteOffline?.({ videoId: vid }); } catch {}
+    await loadOfflineList();
+    renderLibrary();
+    toast('Offline video deleted');
+  }));
+  pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-off-del]')) return;
+    openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh);
+  }));
 }
 
 // ---------------- SETTINGS (THEME, LAYOUT, DISCOVERY & UPDATES) ----------------
@@ -3154,6 +3296,7 @@ function init() {
 
   setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
+  loadOfflineList();
   setTimeout(() => showWhatsNew(false), 1650);
   tryAutoRestoreBackup().finally(() => {
     loadHome('All');
@@ -3172,9 +3315,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.10',
+  version: '2.6.11',
   headline: "What's New in ClearTube",
   added: [
+    'Offline Video Downloads — tap Download on any video to save it and watch anytime in Library with zero internet',
     'Fixed Cloud Sync — playlists, songs, subs & history now merge safely across Tablet, Phone, iOS, TV & PC without overwriting',
     'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',
     'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',
