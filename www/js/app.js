@@ -254,8 +254,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.3',
-  localVersionCode: 31,
+  localVersion: '2.6.4',
+  localVersionCode: 32,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -264,7 +264,9 @@ const state = {
   updatePct: -1,
   updateCheckedAt: '',
   updateInfo: null,
-  updateStatus: ''
+  updateStatus: '',
+  pendingUpdatePopup: false,
+  updatePromptDismissed: false
 };
 
 const UPDATE_MANIFEST_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/version.json';
@@ -295,10 +297,11 @@ async function checkForUpdate(silent = true) {
     if (remoteCode > localCode && remote?.androidUrl) {
       state.updateInfo = { version: state.latestVersion, versionCode: remoteCode, url: remote.androidUrl };
       state.updateStatus = `Update available: v${state.latestVersion}`;
-      toast(`New ClearTube v${state.latestVersion} available! Open Settings to install.`);
       if (state.tab === 'home') renderHome();
+      if (silent && !state.updatePromptDismissed) showUpdatePopup();
     } else {
       state.updateInfo = null;
+      state.pendingUpdatePopup = false;
       state.updateStatus = `Up to date (v${state.localVersion})`;
       if (!silent) toast(`You're on the latest version (v${state.localVersion})!`);
     }
@@ -320,8 +323,24 @@ async function installAvailableUpdate() {
     toast(onIos ? 'Download the newest .ipa from GitHub Releases and re-sideload via AltStore / Sideloadly.' : 'Install updates from inside the Android APK');
     return;
   }
+  const syncUpdEls = (pct) => {
+    const label = pct >= 0 ? `Downloading... ${pct}%` : 'Downloading...';
+    const st = document.getElementById('lib-upd-status');
+    const bar = document.getElementById('lib-upd-fill');
+    const btn = document.getElementById('lib-install-upd');
+    const pst = document.getElementById('m-updp-status');
+    const pbar = document.getElementById('m-updp-fill');
+    const pbtn = document.getElementById('m-updp-now');
+    if (st) st.textContent = state.updateStatus;
+    if (bar) bar.style.width = `${Math.max(0, state.updatePct)}%`;
+    if (btn) btn.textContent = pct >= 0 ? label : state.updatePct >= 100 ? 'Installer Opened' : 'Update Now';
+    if (pst) pst.textContent = state.updateStatus;
+    if (pbar) pbar.style.width = `${Math.max(0, state.updatePct)}%`;
+    if (pbtn) pbtn.textContent = pct >= 0 ? label : state.updatePct >= 100 ? 'Installer Opened' : 'Update Now';
+  };
   state.updatePct = 0;
   state.updateStatus = `Downloading v${info.version}... 0%`;
+  syncUpdEls(0);
   if (state.tab === 'settings') renderSettings();
   try {
     const listener = await plugin.addListener?.('updateProgress', (ev) => {
@@ -333,27 +352,25 @@ async function installAvailableUpdate() {
         state.updatePct = 15;
         state.updateStatus = `Downloading v${info.version}...`;
       }
-      const st = document.getElementById('lib-upd-status');
-      const bar = document.getElementById('lib-upd-fill');
-      const btn = document.getElementById('lib-install-upd');
-      if (st) st.textContent = state.updateStatus;
-      if (bar) bar.style.width = `${state.updatePct}%`;
-      if (btn) btn.textContent = pct >= 0 ? `Downloading... ${pct}%` : 'Downloading...';
+      syncUpdEls(pct);
     });
     const r = await plugin.downloadAndInstall({ url: info.url });
     listener?.remove?.();
     if (r?.needsPermission) {
       state.updatePct = -1;
       state.updateStatus = r.message || 'Allow "Install unknown apps", then tap Install again.';
+      syncUpdEls(-1);
       toast(state.updateStatus);
     } else {
       state.updatePct = 100;
       state.updateStatus = 'Installer opened — tap Update/Install to finish!';
+      syncUpdEls(-1);
       toast('Tap Install to finish updating!');
     }
   } catch (e) {
     state.updatePct = -1;
     state.updateStatus = `Update failed: ${e?.message || e}`;
+    syncUpdEls(-1);
     toast(state.updateStatus);
   }
   if (state.tab === 'settings') renderSettings();
@@ -2883,16 +2900,18 @@ function init() {
     paintAdblockTopDot();
     if (state.tab === 'settings') renderSettings();
   };
-  setTimeout(() => { checkForUpdate(true); runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
+  setTimeout(() => { checkForUpdate(true); }, 1800);
+  setTimeout(() => { runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
 }
 
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.3',
+  version: '2.6.4',
   headline: "What's New in ClearTube",
   added: [
+    'Auto update check every time you open with an Update Now / Later popup',
     'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right when opening the app',
     'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across Android, iOS & TV',
     'Floating Mini-Player — keep videos playing when going back to Home; swipe left, right, or down to close',
@@ -2908,10 +2927,58 @@ const WHATS_NEW = {
   ]
 };
 
+function showUpdatePopup() {
+  if (!state.updateInfo || state.updatePromptDismissed) return;
+  const modal = document.getElementById('m-whatsnew-modal');
+  if (!modal) return;
+  if (modal.classList.contains('open')) {
+    state.pendingUpdatePopup = true;
+    return;
+  }
+  state.pendingUpdatePopup = false;
+  const info = state.updateInfo;
+  modal.innerHTML = `
+    <div class="m-modal" style="background:var(--ct-surface);border:1px solid var(--ct-border);padding:20px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+        <div>
+          <div class="m-hero-eyebrow" style="margin-bottom:2px">Update Available</div>
+          <h2 style="margin:0;font-size:1.18rem">ClearTube v${esc(info.version)} is Ready</h2>
+        </div>
+        <span class="m-upd-badge new">v${esc(info.version)}</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:0.83rem;line-height:1.42;color:var(--ct-text-muted)">You're on <strong>v${esc(state.localVersion)}</strong>. Update now to get the latest fixes and features — or tap Later and update anytime in <strong>Settings</strong>.</p>
+      <div class="m-upd-progress" style="margin:0 0 8px"><div class="m-upd-fill" id="m-updp-fill" style="width:${Math.max(0, state.updatePct)}%"></div></div>
+      <div id="m-updp-status" style="font-size:0.78rem;color:var(--ct-text-dim);margin-bottom:14px">${esc(state.updateStatus || `Ready to download v${info.version}`)}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button type="button" class="m-pill-btn primary" id="m-updp-now" style="width:100%;justify-content:center;height:40px;font-size:0.9rem">Update Now</button>
+        <button type="button" class="m-pill-btn" id="m-updp-later" style="width:100%;justify-content:center;height:36px;font-size:0.84rem">Later (in Settings)</button>
+      </div>
+    </div>`;
+  const close = () => {
+    state.updatePromptDismissed = true;
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+  };
+  modal.querySelector('#m-updp-now').onclick = () => { installAvailableUpdate(); };
+  modal.querySelector('#m-updp-later').onclick = () => {
+    close();
+    toast('You can update anytime later in Settings.');
+  };
+  modal.onclick = (e) => { if (e.target === modal) close(); };
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
 function showAuthPrompt(force = false) {
-  if (!isCloudConfigured() || getCloudSession()) return;
+  if (!isCloudConfigured() || getCloudSession()) {
+    if (state.pendingUpdatePopup) setTimeout(() => showUpdatePopup(), 120);
+    return;
+  }
   const ver = state.localVersion || WHATS_NEW.version;
-  if (!force && localStorage.getItem(GUEST_VER_KEY) === ver) return;
+  if (!force && localStorage.getItem(GUEST_VER_KEY) === ver) {
+    if (state.pendingUpdatePopup) setTimeout(() => showUpdatePopup(), 120);
+    return;
+  }
   const modal = document.getElementById('m-whatsnew-modal');
   if (!modal) return;
   modal.innerHTML = `
@@ -2932,6 +2999,7 @@ function showAuthPrompt(force = false) {
     if (markGuest) localStorage.setItem(GUEST_VER_KEY, ver);
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
+    if (state.pendingUpdatePopup && !state.updatePromptDismissed) setTimeout(() => showUpdatePopup(), 120);
   };
   const showErr = (msg) => {
     const el = modal.querySelector('#m-ap-err');

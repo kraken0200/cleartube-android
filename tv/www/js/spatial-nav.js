@@ -33,12 +33,35 @@ export function getFocusables(root = getScopeRoot()) {
   return [...root.querySelectorAll('.tv-focusable')].filter(isVisible);
 }
 
+function hideNativeKbdGlobal() {
+  try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
+}
+
 export function setFocus(el, scroll = true) {
   if (!el || !isVisible(el)) return false;
-  if (currentEl && currentEl !== el) currentEl.classList.remove('tv-focused');
+  const prev = currentEl;
+  if (prev && prev !== el) {
+    prev.classList.remove('tv-focused');
+    if (isTextInput(prev) && prev.dataset.kbdActive === '1') {
+      prev.dataset.kbdActive = '0';
+      try { prev.blur(); } catch {}
+      hideNativeKbdGlobal();
+    }
+  }
   currentEl = el;
   el.classList.add('tv-focused');
-  try { el.focus({ preventScroll: true }); } catch {}
+  // Never call native .focus() on text inputs during D-pad hover/navigation —
+  // Android TV & Firestick WebView auto-open the IME keyboard on input focus.
+  if (isTextInput(el)) {
+    const ae = document.activeElement;
+    if (ae && ae !== document.body && ae !== el) {
+      if (isTextInput(ae)) ae.dataset.kbdActive = '0';
+      try { ae.blur(); } catch {}
+      hideNativeKbdGlobal();
+    }
+  } else {
+    try { el.focus({ preventScroll: true }); } catch {}
+  }
   if (scroll) {
     try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' }); } catch {}
   }
@@ -147,9 +170,24 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
   const showNativeKbd = () => {
     try { window.Capacitor?.Plugins?.ClearTubeUpdater?.showKeyboard?.(); } catch {}
   };
-  const hideNativeKbd = () => {
-    try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
-  };
+  const hideNativeKbd = hideNativeKbdGlobal;
+
+  // Only allow text inputs to open the keyboard on explicit user tap/click or OK/Enter
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target;
+    if (isTextInput(t)) t.dataset.kbdActive = '1';
+  }, true);
+  document.addEventListener('focusin', (e) => {
+    const t = e.target;
+    if (isTextInput(t) && t.dataset.kbdActive !== '1') {
+      try { t.blur(); } catch {}
+      hideNativeKbd();
+    }
+  }, true);
+  document.addEventListener('focusout', (e) => {
+    const t = e.target;
+    if (isTextInput(t)) t.dataset.kbdActive = '0';
+  }, true);
 
   document.addEventListener('keydown', (e) => {
     const active = document.activeElement;

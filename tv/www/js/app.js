@@ -196,10 +196,11 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.3', localVersionCode: 32, latestVersion: '',
+  localVersion: '2.3.4', localVersionCode: 33, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
-  updateInfo: null, updatePct: -1, updateStatus: ''
+  updateInfo: null, updatePct: -1, updateStatus: '',
+  pendingUpdatePopup: false, updatePromptDismissed: false
 };
 
 const UPDATE_MANIFEST_URL = 'https://github.com/kraken0200/cleartube-android/releases/download/android-latest/version.json';
@@ -230,10 +231,11 @@ async function checkForUpdate(silent = true) {
     if (remoteCode > localCode && remote?.googleTvUrl) {
       state.updateInfo = { version: state.latestVersion, versionCode: remoteCode, url: remote.googleTvUrl, notes: remote.notes || '' };
       state.updateStatus = `Update available: v${state.latestVersion}`;
-      toast(`New ClearTube TV v${state.latestVersion} available! Open Settings to install.`);
       if (state.tab === 'home') renderHome();
+      if (silent && !state.updatePromptDismissed) showTvUpdatePopup();
     } else {
       state.updateInfo = null;
+      state.pendingUpdatePopup = false;
       state.updateStatus = `Up to date (v${state.localVersion})`;
       if (!silent) toast(`You're on the latest version (v${state.localVersion})!`);
     }
@@ -254,8 +256,24 @@ async function installAvailableUpdate() {
     toast('Install updates from inside the TV APK');
     return;
   }
+  const syncUpdEls = (pct) => {
+    const label = pct >= 0 ? `Downloading... ${pct}%` : 'Downloading...';
+    const st = document.getElementById('tvl-upd-status');
+    const bar = document.getElementById('tvl-upd-fill');
+    const btn = document.getElementById('tvl-install-upd');
+    const pst = document.getElementById('tv-updp-status');
+    const pbar = document.getElementById('tv-updp-fill');
+    const pbtn = document.getElementById('tv-updp-now');
+    if (st) st.textContent = state.updateStatus;
+    if (bar) bar.style.width = `${Math.max(0, state.updatePct)}%`;
+    if (btn) btn.textContent = pct >= 0 ? label : state.updatePct >= 100 ? 'Installer Opened' : 'Update Now';
+    if (pst) pst.textContent = state.updateStatus;
+    if (pbar) pbar.style.width = `${Math.max(0, state.updatePct)}%`;
+    if (pbtn) pbtn.textContent = pct >= 0 ? label : state.updatePct >= 100 ? 'Installer Opened' : 'Update Now';
+  };
   state.updatePct = 0;
   state.updateStatus = `Downloading v${info.version}... 0%`;
+  syncUpdEls(0);
   if (state.tab === 'settings') renderSettings();
   try {
     const listener = await plugin.addListener?.('updateProgress', (ev) => {
@@ -267,27 +285,25 @@ async function installAvailableUpdate() {
         state.updatePct = 15;
         state.updateStatus = `Downloading v${info.version}...`;
       }
-      const st = document.getElementById('tvl-upd-status');
-      const bar = document.getElementById('tvl-upd-fill');
-      const btn = document.getElementById('tvl-install-upd');
-      if (st) st.textContent = state.updateStatus;
-      if (bar) bar.style.width = `${state.updatePct}%`;
-      if (btn) btn.textContent = pct >= 0 ? `Downloading... ${pct}%` : 'Downloading...';
+      syncUpdEls(pct);
     });
     const r = await plugin.downloadAndInstall({ url: info.url });
     listener?.remove?.();
     if (r?.needsPermission) {
       state.updatePct = -1;
       state.updateStatus = r.message || 'Allow "Install unknown apps", then press Install again.';
+      syncUpdEls(-1);
       toast(state.updateStatus);
     } else {
       state.updatePct = 100;
       state.updateStatus = 'Installer opened — press Install to finish!';
+      syncUpdEls(-1);
       toast('Press Install to finish updating!');
     }
   } catch (e) {
     state.updatePct = -1;
     state.updateStatus = `Update failed: ${e?.message || e}`;
+    syncUpdEls(-1);
     toast(state.updateStatus);
   }
   if (state.tab === 'settings') renderSettings();
@@ -2406,7 +2422,7 @@ function init() {
     if (kbd && kbd.classList.contains('open')) { closeTvKeyboard(true); return; }
     const wn = document.getElementById('tv-whatsnew-modal');
     if (wn && wn.classList.contains('open')) {
-      (wn.querySelector('#tv-ap-guest') || wn.querySelector('#tv-wn-close'))?.click();
+      (wn.querySelector('#tv-updp-later') || wn.querySelector('#tv-ap-guest') || wn.querySelector('#tv-wn-close'))?.click();
       return;
     }
     if (state.watchOpen) { closeWatch(); return; }
@@ -2527,16 +2543,18 @@ function init() {
     paintTvAdblockPill();
     if (state.tab === 'settings') renderSettings();
   };
-  setTimeout(() => { checkForUpdate(true); runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
+  setTimeout(() => { checkForUpdate(true); }, 1800);
+  setTimeout(() => { runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
 }
 
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.3',
+  version: '2.3.4',
   headline: "What's New in ClearTube TV",
   added: [
+    'Auto update check every time you open with an Update Now / Later popup',
     'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right on startup',
     'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across TV, Phone & iOS',
     'Smooth D-pad timeline slider — press Up from Pause, hold Left/Right to glide to 50%, and press OK to jump',
@@ -2545,6 +2563,8 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Hovering over the search bar with the D-pad no longer auto-opens the keyboard — press OK to type',
+    'TV Keys keyboard now includes @ / symbols, Shift case toggle, masked password dots & Back support',
     'Hardware Back button steps back one screen and asks to press Back again on Home before exiting',
     'YouTube "More on YouTube" & top link popups shielded inside our custom overlay player',
     'Removed cluttering + Sub button from YouTube cards & upgraded D-pad remote movement',
@@ -2553,10 +2573,62 @@ const TV_WHATS_NEW = {
   ]
 };
 
+function showTvUpdatePopup() {
+  if (!state.updateInfo || state.updatePromptDismissed) return;
+  const modal = document.getElementById('tv-whatsnew-modal');
+  if (!modal) return;
+  if (modal.classList.contains('open')) {
+    state.pendingUpdatePopup = true;
+    return;
+  }
+  state.pendingUpdatePopup = false;
+  const info = state.updateInfo;
+  const prev = getFocused();
+  modal.innerHTML = `
+    <div class="tv-modal" style="max-width:560px;background:var(--ct-surface);border:1.5px solid var(--ct-border-strong);padding:26px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+        <div>
+          <div class="hero-eyebrow" style="margin-bottom:2px">Update Available</div>
+          <h2 style="margin:0;font-size:1.5rem">ClearTube TV v${esc(info.version)} is Ready</h2>
+        </div>
+        <span class="tv-upd-badge new">v${esc(info.version)}</span>
+      </div>
+      <p style="margin:0 0 14px;font-size:0.92rem;line-height:1.42;color:var(--ct-text-muted)">You're on <strong>v${esc(state.localVersion)}</strong>. Update now to get the latest fixes and features — or choose Later and update anytime in <strong>Settings</strong>.</p>
+      <div class="tv-upd-progress" style="margin:0 0 8px"><div class="tv-upd-fill" id="tv-updp-fill" style="width:${Math.max(0, state.updatePct)}%"></div></div>
+      <div id="tv-updp-status" style="font-size:0.84rem;color:var(--ct-text-dim);margin-bottom:16px">${esc(state.updateStatus || `Ready to download v${info.version}`)}</div>
+      <div class="chips-row" style="margin:0;justify-content:stretch">
+        <button type="button" class="chip primary tv-focusable" id="tv-updp-now" style="flex:1;justify-content:center;height:46px;font-size:0.98rem">Update Now</button>
+        <button type="button" class="chip tv-focusable" id="tv-updp-later" style="flex:1;justify-content:center;height:46px;font-size:0.95rem">Later (in Settings)</button>
+      </div>
+    </div>`;
+  const close = () => {
+    state.updatePromptDismissed = true;
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    modal.innerHTML = '';
+    if (prev) setTimeout(() => setFocus(prev, false), 40);
+  };
+  const nowBtn = modal.querySelector('#tv-updp-now');
+  nowBtn.onclick = () => { installAvailableUpdate(); };
+  modal.querySelector('#tv-updp-later').onclick = () => {
+    close();
+    toast('You can update anytime later in Settings.');
+  };
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  setTimeout(() => setFocus(nowBtn, false), 50);
+}
+
 function showTvAuthPrompt(force = false) {
-  if (!isCloudConfigured() || getCloudSession()) return;
+  if (!isCloudConfigured() || getCloudSession()) {
+    if (state.pendingUpdatePopup) setTimeout(() => showTvUpdatePopup(), 120);
+    return;
+  }
   const ver = state.localVersion || TV_WHATS_NEW.version;
-  if (!force && localStorage.getItem(TV_GUEST_VER_KEY) === ver) return;
+  if (!force && localStorage.getItem(TV_GUEST_VER_KEY) === ver) {
+    if (state.pendingUpdatePopup) setTimeout(() => showTvUpdatePopup(), 120);
+    return;
+  }
   const modal = document.getElementById('tv-whatsnew-modal');
   if (!modal) return;
   const prev = getFocused();
@@ -2581,6 +2653,10 @@ function showTvAuthPrompt(force = false) {
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
     modal.innerHTML = '';
+    if (state.pendingUpdatePopup && !state.updatePromptDismissed) {
+      setTimeout(() => showTvUpdatePopup(), 120);
+      return;
+    }
     if (prev) setTimeout(() => setFocus(prev, false), 40);
   };
   const showErr = (msg) => {
@@ -2657,6 +2733,10 @@ function showTvWhatsNew(force = false) {
     modal.innerHTML = '';
     if (!force && !getCloudSession() && isCloudConfigured()) {
       setTimeout(() => showTvAuthPrompt(false), 120);
+      return;
+    }
+    if (state.pendingUpdatePopup && !state.updatePromptDismissed) {
+      setTimeout(() => showTvUpdatePopup(), 120);
       return;
     }
     if (prev) setTimeout(() => setFocus(prev, false), 40);
