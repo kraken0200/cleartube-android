@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.21',
-  localVersionCode: 49,
+  localVersion: '2.6.22',
+  localVersionCode: 50,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -1094,6 +1094,48 @@ let shortsActiveIframe = null;
 
 let shortsActiveMedia = null;
 let shortsActiveToken = 0;
+let shortsScrollTimer = null;
+let shortsTouchTimers = [];
+
+function clearShortsTimers() {
+  if (shortsScrollTimer) { clearTimeout(shortsScrollTimer); shortsScrollTimer = null; }
+  while (shortsTouchTimers.length) clearTimeout(shortsTouchTimers.pop());
+}
+
+function getVisibleShortIdx(feed) {
+  if (!feed) return shortsActiveIdx;
+  const h = feed.clientHeight || 0;
+  if (h > 0) {
+    const raw = Math.round(feed.scrollTop / h);
+    return Math.max(0, Math.min(state.shortsVideos.length - 1, raw));
+  }
+  const fRect = feed.getBoundingClientRect();
+  const mid = fRect.top + fRect.height / 2;
+  let bestIdx = shortsActiveIdx;
+  let bestDist = Infinity;
+  feed.querySelectorAll('.m-short-slide').forEach((el) => {
+    const r = el.getBoundingClientRect();
+    const d = Math.abs((r.top + r.height / 2) - mid);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = Number(el.dataset.shortSlide) || 0;
+    }
+  });
+  return bestIdx;
+}
+
+function teardownShortMedia() {
+  if (shortsActiveMedia) {
+    try { shortsActiveMedia.pause(); shortsActiveMedia.removeAttribute('src'); shortsActiveMedia.load?.(); } catch {}
+    shortsActiveMedia.remove();
+    shortsActiveMedia = null;
+  }
+  if (shortsActiveIframe) {
+    try { shortsActiveIframe.src = 'about:blank'; } catch {}
+    shortsActiveIframe.remove();
+    shortsActiveIframe = null;
+  }
+}
 
 function buildShortEmbedUrl(videoId, muted = false) {
   const rawOrigin = (typeof window !== 'undefined' && window.location?.origin) ? String(window.location.origin) : '';
@@ -1117,17 +1159,9 @@ function sendShortCmd(func, args = []) {
 
 function stopActiveShort() {
   shortsActiveToken++;
+  clearShortsTimers();
   if (shortsObs) { shortsObs.disconnect(); shortsObs = null; }
-  if (shortsActiveMedia) {
-    try { shortsActiveMedia.pause(); shortsActiveMedia.removeAttribute('src'); shortsActiveMedia.load?.(); } catch {}
-    shortsActiveMedia.remove();
-    shortsActiveMedia = null;
-  }
-  if (shortsActiveIframe) {
-    try { shortsActiveIframe.src = 'about:blank'; } catch {}
-    shortsActiveIframe.remove();
-    shortsActiveIframe = null;
-  }
+  teardownShortMedia();
   shortsPaused = false;
 }
 
@@ -1232,16 +1266,7 @@ async function activateShortSlide(idx) {
 
   pauseAllMusic();
   document.getElementById('m-mini-music').style.display = 'none';
-  if (shortsActiveMedia) {
-    try { shortsActiveMedia.pause(); shortsActiveMedia.removeAttribute('src'); shortsActiveMedia.load?.(); } catch {}
-    shortsActiveMedia.remove();
-    shortsActiveMedia = null;
-  }
-  if (shortsActiveIframe) {
-    try { shortsActiveIframe.src = 'about:blank'; } catch {}
-    shortsActiveIframe.remove();
-    shortsActiveIframe = null;
-  }
+  teardownShortMedia();
   const token = ++shortsActiveToken;
   shortsActiveIdx = idx;
   shortsPaused = false;
@@ -1253,6 +1278,14 @@ async function activateShortSlide(idx) {
     iframe.className = 'm-short-iframe';
     iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
     iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    iframe.addEventListener('load', () => {
+      if (iframe !== shortsActiveIframe || token !== shortsActiveToken) return;
+      try {
+        iframe.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'ct-short' }), '*');
+        if (shortsMuted) iframe.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
+        if (!shortsPaused) iframe.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
+      } catch {}
+    });
     iframe.src = buildShortEmbedUrl(v.videoId, shortsMuted);
     frame.appendChild(iframe);
     shortsActiveIframe = iframe;
@@ -1283,7 +1316,20 @@ async function activateShortSlide(idx) {
         }, { once: true });
         frame.appendChild(vidEl);
         shortsActiveMedia = vidEl;
-        vidEl.play().catch(() => {});
+        vidEl.play().catch(() => {
+          // If iOS blocks unmuted autoplay on scroll, retry muted so playback starts automatically
+          if (!vidEl.muted && token === shortsActiveToken) {
+            vidEl.muted = true;
+            shortsMuted = true;
+            document.querySelectorAll('#pane-shorts [data-short-mute]').forEach((b) => {
+              b.classList.add('active');
+              b.innerHTML = M_ICONS.mute;
+              const lbl = b.nextElementSibling;
+              if (lbl) lbl.textContent = 'Muted';
+            });
+            vidEl.play().catch(() => {});
+          }
+        });
       } else {
         mountIframe();
       }
@@ -1329,21 +1375,49 @@ async function loadMoreShorts() {
 }
 
 function attachShortsObserver() {
+  clearShortsTimers();
   if (shortsObs) { shortsObs.disconnect(); shortsObs = null; }
   const feed = document.getElementById('m-shorts-feed');
   if (!feed) return;
+
+  const syncVisibleShort = () => {
+    if (state.tab !== 'shorts' || !state.shortsVideos.length) return;
+    const idx = getVisibleShortIdx(feed);
+    if (idx !== shortsActiveIdx || (!shortsActiveIframe && !shortsActiveMedia)) {
+      activateShortSlide(idx);
+    }
+  };
+
+  if (!feed.dataset.scrollBound) {
+    feed.dataset.scrollBound = '1';
+    feed.addEventListener('scroll', () => {
+      if (state.tab !== 'shorts') return;
+      const idx = getVisibleShortIdx(feed);
+      // Immediately stop the previous Short as soon as you scroll onto a new slide
+      if (idx !== shortsActiveIdx && (shortsActiveIframe || shortsActiveMedia)) {
+        shortsActiveToken++;
+        teardownShortMedia();
+      }
+      if (shortsScrollTimer) clearTimeout(shortsScrollTimer);
+      shortsScrollTimer = setTimeout(syncVisibleShort, 120);
+    }, { passive: true });
+    feed.addEventListener('scrollend', syncVisibleShort, { passive: true });
+    const onTouchDone = () => {
+      shortsTouchTimers.push(setTimeout(syncVisibleShort, 240));
+      shortsTouchTimers.push(setTimeout(syncVisibleShort, 520));
+    };
+    feed.addEventListener('touchend', onTouchDone, { passive: true });
+    feed.addEventListener('pointerup', onTouchDone, { passive: true });
+  }
+
   shortsObs = new IntersectionObserver((entries) => {
-    let best = null;
     for (const e of entries) {
-      if (e.isIntersecting && e.intersectionRatio >= 0.6) {
-        if (!best || e.intersectionRatio > best.intersectionRatio) best = e;
+      if (e.isIntersecting && e.intersectionRatio >= 0.5) {
+        syncVisibleShort();
+        return;
       }
     }
-    if (best) {
-      const idx = Number(best.target.dataset.shortSlide);
-      if (Number.isFinite(idx)) activateShortSlide(idx);
-    }
-  }, { root: feed, threshold: [0.6, 0.85] });
+  }, { root: feed, threshold: [0.5, 0.75] });
   feed.querySelectorAll('.m-short-slide').forEach((el) => shortsObs.observe(el));
 }
 
@@ -4023,7 +4097,7 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.21',
+  version: '2.6.22',
   headline: "What's New in ClearTube",
   added: [
     'Real vertical YouTube Shorts feed — swipe up/down to scroll Shorts smoothly with auto-play, tap to pause, Mute, Save & Shuffle',
@@ -4047,6 +4121,7 @@ const WHATS_NEW = {
     '2-tap Clear Watch History button in both Library and Settings'
   ],
   fixed: [
+    'Shorts now immediately stop the previous Short and auto-play the new Short as soon as you swipe (no tap required)',
     'Fixed iOS "Video player configuration error" (Error 153) — prefers native Apple AVPlayer HLS on iPhone/iPad & removes invalid capacitor:// YouTube origin',
     'Fixed accent colors — tinted button fills, gradients, glows, and active cards now match the selected colorway instead of staying red',
     'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
