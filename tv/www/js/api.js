@@ -687,11 +687,15 @@ function walkMusicItems(node, out = [], seen = new Set()) {
       const title = extractRuns(r.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text);
       const sub = extractRuns(r.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
       const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+      let thumbUrl = thumbs.slice(-1)[0]?.url || '';
+      if (thumbUrl.startsWith('//')) thumbUrl = `https:${thumbUrl}`;
+      if (/^https?:\/\/i\.ytimg\.com\/vi\//i.test(thumbUrl)) thumbUrl = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+      else if (/googleusercontent\.com/i.test(thumbUrl)) thumbUrl = thumbUrl.replace(/=w\d+-h\d+/i, '=w120-h120');
       out.push({
         videoId: vid,
         title: title || 'Track',
         artist: sub.split('•')[0]?.trim() || 'Artist',
-        thumbnail: thumbs.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`
+        thumbnail: thumbUrl || `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`
       });
     }
     return out;

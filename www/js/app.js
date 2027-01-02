@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.16',
-  localVersionCode: 44,
+  localVersion: '2.6.17',
+  localVersionCode: 45,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -801,8 +801,70 @@ function goHome() {
   loadHome('All');
 }
 
+function musicThumbUrl(track, big = false) {
+  if (!track) return './icon.svg';
+  const vid = String(track.videoId || '').trim();
+  let raw = String(track.thumbnail || '').trim();
+  if (raw.startsWith('//')) raw = `https:${raw}`;
+  if (raw && /^https?:\/\/i\.ytimg\.com\/vi\/([\w-]+)/i.test(raw)) {
+    const id = raw.match(/\/vi\/([\w-]+)/i)?.[1] || vid;
+    return `https://i.ytimg.com/vi/${id}/${big ? 'hqdefault' : 'mqdefault'}.jpg`;
+  }
+  if (raw && /googleusercontent\.com/i.test(raw)) {
+    const sz = big ? '360' : '120';
+    return raw.replace(/=w\d+-h\d+/i, `=w${sz}-h${sz}`);
+  }
+  if (raw) return raw;
+  return vid ? `https://i.ytimg.com/vi/${vid}/${big ? 'hqdefault' : 'mqdefault'}.jpg` : './icon.svg';
+}
+
+function attachMusicImgFallback(img) {
+  if (!img) return;
+  const big = img.classList.contains('m-now-art');
+  if (img.dataset.fbBound !== '1') {
+    img.dataset.fbBound = '1';
+    const clearRescue = () => { if (img._fbTimer) { clearTimeout(img._fbTimer); img._fbTimer = null; } };
+    const swapFallback = () => {
+      clearRescue();
+      const vid = String(img.dataset.vid || '').trim();
+      const step = Number(img.dataset.fbStep || '0');
+      if (vid && step === 0) {
+        img.dataset.fbStep = '1';
+        img.src = `https://i.ytimg.com/vi/${vid}/${big ? 'hqdefault' : 'mqdefault'}.jpg`;
+      } else if (vid && step === 1) {
+        img.dataset.fbStep = '2';
+        img.src = `https://i.ytimg.com/vi/${vid}/${big ? 'mqdefault' : 'hqdefault'}.jpg`;
+      } else {
+        img.dataset.fbStep = '3';
+        img.src = './icon.svg';
+      }
+    };
+    img._fbClear = clearRescue;
+    img._fbSwap = swapFallback;
+    img.addEventListener('load', clearRescue);
+    img.addEventListener('error', () => {
+      if (img.dataset.fbStep === '3') return;
+      swapFallback();
+    });
+  }
+  img._fbClear?.();
+  const curSrc = img.getAttribute('src') || '';
+  if (img.dataset.vid && /googleusercontent\.com/i.test(curSrc) && (!img.complete || img.naturalWidth === 0)) {
+    img._fbTimer = setTimeout(() => {
+      if (!img.complete || img.naturalWidth === 0) img._fbSwap?.();
+    }, 3000);
+  }
+}
+
 function hideBrokenImgs(root) {
-  root.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true }));
+  if (!root) return;
+  root.querySelectorAll('img').forEach((img) => {
+    if (img.hasAttribute('data-vid')) {
+      attachMusicImgFallback(img);
+    } else {
+      img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
+    }
+  });
 }
 
 let homeObs = null;
@@ -1230,14 +1292,16 @@ function openAddToPlaylistModal(track) {
       <div style="display:flex;flex-direction:column;gap:6px">
         ${pls.length ? pls.map((p) => {
           const has = (p.items || []).some((t) => t.videoId === track.videoId);
+          const firstT = p.items?.[0];
           return `<div class="m-track-row" data-pick-pl="${esc(p.id)}">
-            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="" class="m-track-art">
+            <img src="${esc(musicThumbUrl(firstT, false))}" data-vid="${esc(firstT?.videoId || '')}" alt="" class="m-track-art" referrerpolicy="no-referrer" decoding="async">
             <div style="flex:1;min-width:0"><div class="m-track-title">${esc(p.name)}</div><div class="m-track-sub">${(p.items || []).length} songs</div></div>
             <span class="m-pill-btn ${has ? '' : 'primary'}" style="height:26px;font-size:0.72rem">${has ? 'Added ✓' : '+ Add'}</span>
           </div>`;
         }).join('') : `<div class="m-card-meta" style="text-align:center;padding:8px 0">No playlists yet — create one above!</div>`}
       </div>
     </div>`;
+  hideBrokenImgs(ov);
   ov.classList.add('open');
   ov.onclick = (e) => { if (e.target === ov) close(); };
   ov.querySelector('#mpl-m-close').onclick = close;
@@ -1270,7 +1334,7 @@ function renderMusic() {
     const pct = rawDur ? Math.max(0, Math.min(100, (curSec / dur) * 100)) : 0;
     bodyHtml = `
       <div class="m-now-card">
-        <img src="${esc(cur.thumbnail)}" alt="" class="m-now-art">
+        <img src="${esc(musicThumbUrl(cur, true))}" data-vid="${esc(cur.videoId || '')}" alt="" class="m-now-art" referrerpolicy="no-referrer" decoding="async">
         <div class="m-now-title">${esc(cur.title)}</div>
         <div class="m-now-artist">${esc(cur.artist)}</div>
         <div class="m-scrub" id="m-now-scrub" style="margin:12px 0 4px">
@@ -1298,7 +1362,7 @@ function renderMusic() {
       <div class="m-sec-head"><span>Queue (${state.musicQueue.length})</span></div>
       <div>${state.musicQueue.slice(0, 25).map((t, i) => `
         <div class="m-track-row ${i === state.musicIdx ? 'active-row' : ''}" data-mq-idx="${i}">
-          <img src="${esc(t.thumbnail)}" alt="" class="m-track-art" loading="lazy" decoding="async">
+          <img src="${esc(musicThumbUrl(t, false))}" data-vid="${esc(t.videoId || '')}" alt="" class="m-track-art" referrerpolicy="no-referrer" loading="${i < 12 ? 'eager' : 'lazy'}" decoding="async">
           <div style="flex:1;min-width:0"><div class="m-track-title">${esc(t.title)}</div><div class="m-track-sub">${esc(t.artist)}</div></div>
         </div>`).join('')}</div>
     `;
@@ -1316,7 +1380,7 @@ function renderMusic() {
         <div class="m-sec-head" style="margin-top:0"><span>${esc(activePl.name)} (${activePl.items.length})</span></div>
         <div>${activePl.items.map((t, i) => `
           <div class="m-track-row ${t.unavailable ? 'm-unavail' : ''}" data-pl-idx="${i}">
-            <img src="${esc(t.thumbnail)}" alt="" class="m-track-art" loading="lazy" decoding="async">
+            <img src="${esc(musicThumbUrl(t, false))}" data-vid="${esc(t.videoId || '')}" alt="" class="m-track-art" referrerpolicy="no-referrer" loading="${i < 12 ? 'eager' : 'lazy'}" decoding="async">
             <div style="flex:1;min-width:0">
               <div class="m-track-title">${esc(t.title || t.videoId)}${t.unavailable ? `<span class="m-unavail-badge">${esc(t.unavailableReason || 'REMOVED')}</span>` : ''}</div>
               <div class="m-track-sub">${esc(t.artist || 'YouTube Music')}</div>
@@ -1337,15 +1401,18 @@ function renderMusic() {
         <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
           <label class="m-file-label">Import Takeout CSV(s)<input type="file" id="mpl-csv-file" accept=".csv,.txt" multiple></label>
         </div>
-        ${pls.length ? pls.map((p) => `
+        ${pls.length ? pls.map((p) => {
+          const firstT = p.items?.[0];
+          return `
           <div class="m-track-row" data-open-pl="${esc(p.id)}">
-            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="" class="m-track-art">
+            <img src="${esc(musicThumbUrl(firstT, false))}" data-vid="${esc(firstT?.videoId || '')}" alt="" class="m-track-art" referrerpolicy="no-referrer" decoding="async">
             <div style="flex:1;min-width:0">
               <div class="m-track-title">${esc(p.name)}</div>
               <div class="m-track-sub">${(p.items || []).length} songs</div>
             </div>
             <span class="m-card-meta">Open ›</span>
-          </div>`).join('') : `<div class="m-loading">No playlists yet — create one above or import from YouTube Music!</div>`}
+          </div>`;
+        }).join('') : `<div class="m-loading">No playlists yet — create one above or import from YouTube Music!</div>`}
       `;
     }
   } else {
@@ -1360,7 +1427,7 @@ function renderMusic() {
       ` : ''}
       ${list.length ? `<div>${list.map((t, i) => `
         <div class="m-track-row ${state.musicCur?.videoId === t.videoId ? 'active-row' : ''}" data-m-idx="${i}">
-          <img src="${esc(t.thumbnail)}" alt="" class="m-track-art" loading="lazy" decoding="async">
+          <img src="${esc(musicThumbUrl(t, false))}" data-vid="${esc(t.videoId || '')}" alt="" class="m-track-art" referrerpolicy="no-referrer" loading="${i < 12 ? 'eager' : 'lazy'}" decoding="async">
           <div style="flex:1;min-width:0">
             <div class="m-track-title">${esc(t.title)}${editionBadge(t.title)}</div>
             <div class="m-track-sub">${esc(t.artist)}</div>
@@ -1526,7 +1593,13 @@ async function playMusicTrack(queue, idx) {
   saveStore();
   const bar = document.getElementById('m-mini-music');
   bar.style.display = 'flex';
-  document.getElementById('mm-art').src = tr.thumbnail;
+  const mmArt = document.getElementById('mm-art');
+  if (mmArt) {
+    mmArt.dataset.fbStep = '0';
+    mmArt.dataset.vid = tr.videoId || '';
+    mmArt.src = musicThumbUrl(tr, false);
+    attachMusicImgFallback(mmArt);
+  }
   document.getElementById('mm-title').textContent = tr.title;
   document.getElementById('mm-artist').textContent = 'Loading stream...';
   const audio = document.getElementById('m-audio-el');
@@ -3640,9 +3713,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.16',
+  version: '2.6.17',
   headline: "What's New in ClearTube",
   added: [
+    'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
     'Clean SVG music player controls (Play, Pause, Prev, Next, Shuffle, Close) matching the video player style',
     'Infinite scrolling restored on Home across Mobile, Tablet, iOS, TV & PC — keeps loading fresh videos as you scroll',
     'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',

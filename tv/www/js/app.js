@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.15', localVersionCode: 44, latestVersion: '',
+  localVersion: '2.3.16', localVersionCode: 45, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -353,8 +353,70 @@ function applyTheme() {
   if (store.accent) r.style.setProperty('--ct-accent', store.accent);
   else r.style.removeProperty('--ct-accent');
 }
+function musicThumbUrl(track, big = false) {
+  if (!track) return './icon.svg';
+  const vid = String(track.videoId || '').trim();
+  let raw = String(track.thumbnail || '').trim();
+  if (raw.startsWith('//')) raw = `https:${raw}`;
+  if (raw && /^https?:\/\/i\.ytimg\.com\/vi\/([\w-]+)/i.test(raw)) {
+    const id = raw.match(/\/vi\/([\w-]+)/i)?.[1] || vid;
+    return `https://i.ytimg.com/vi/${id}/${big ? 'hqdefault' : 'mqdefault'}.jpg`;
+  }
+  if (raw && /googleusercontent\.com/i.test(raw)) {
+    const sz = big ? '360' : '120';
+    return raw.replace(/=w\d+-h\d+/i, `=w${sz}-h${sz}`);
+  }
+  if (raw) return raw;
+  return vid ? `https://i.ytimg.com/vi/${vid}/${big ? 'hqdefault' : 'mqdefault'}.jpg` : './icon.svg';
+}
+
+function attachMusicImgFallback(img) {
+  if (!img) return;
+  const big = img.classList.contains('tv-now-art');
+  if (img.dataset.fbBound !== '1') {
+    img.dataset.fbBound = '1';
+    const clearRescue = () => { if (img._fbTimer) { clearTimeout(img._fbTimer); img._fbTimer = null; } };
+    const swapFallback = () => {
+      clearRescue();
+      const vid = String(img.dataset.vid || '').trim();
+      const step = Number(img.dataset.fbStep || '0');
+      if (vid && step === 0) {
+        img.dataset.fbStep = '1';
+        img.src = `https://i.ytimg.com/vi/${vid}/${big ? 'hqdefault' : 'mqdefault'}.jpg`;
+      } else if (vid && step === 1) {
+        img.dataset.fbStep = '2';
+        img.src = `https://i.ytimg.com/vi/${vid}/${big ? 'mqdefault' : 'hqdefault'}.jpg`;
+      } else {
+        img.dataset.fbStep = '3';
+        img.src = './icon.svg';
+      }
+    };
+    img._fbClear = clearRescue;
+    img._fbSwap = swapFallback;
+    img.addEventListener('load', clearRescue);
+    img.addEventListener('error', () => {
+      if (img.dataset.fbStep === '3') return;
+      swapFallback();
+    });
+  }
+  img._fbClear?.();
+  const curSrc = img.getAttribute('src') || '';
+  if (img.dataset.vid && /googleusercontent\.com/i.test(curSrc) && (!img.complete || img.naturalWidth === 0)) {
+    img._fbTimer = setTimeout(() => {
+      if (!img.complete || img.naturalWidth === 0) img._fbSwap?.();
+    }, 3000);
+  }
+}
+
 function hideBrokenImgs(root) {
-  root.querySelectorAll('img').forEach((img) => img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true }));
+  if (!root) return;
+  root.querySelectorAll('img').forEach((img) => {
+    if (img.hasAttribute('data-vid')) {
+      attachMusicImgFallback(img);
+    } else {
+      img.addEventListener('error', () => { img.style.display = 'none'; }, { once: true });
+    }
+  });
 }
 
 function isSubscribed(channelId) {
@@ -1096,14 +1158,16 @@ function openAddToPlaylistModal(track) {
       <div class="tv-track-list">
         ${pls.length ? pls.map((p) => {
           const has = (p.items || []).some((t) => t.videoId === track.videoId);
+          const firstT = p.items?.[0];
           return `<button type="button" class="tv-track-row tv-focusable" data-pick-pl="${esc(p.id)}">
-            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="">
+            <img src="${esc(musicThumbUrl(firstT, false))}" data-vid="${esc(firstT?.videoId || '')}" alt="" referrerpolicy="no-referrer" decoding="async">
             <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(p.name)}</div><div class="tv-track-sub">${(p.items || []).length} songs</div></div>
             <span class="chip ${has ? '' : 'primary'}" style="font-size:0.78rem">${has ? 'Added ✓' : '+ Add'}</span>
           </button>`;
         }).join('') : `<div style="color:var(--ct-text-dim);padding:8px 0">No playlists yet — create one above!</div>`}
       </div>
     </div>`;
+  hideBrokenImgs(ov);
   ov.classList.add('open');
   ov.onclick = (e) => { if (e.target === ov) close(); };
   ov.querySelector('#tvpl-m-close').onclick = close;
@@ -1143,7 +1207,7 @@ function renderMusic() {
         <div class="tv-track-list">${activePl.items.map((t, i) => `
           <div style="display:flex;gap:8px;align-items:center">
             <button type="button" class="tv-track-row tv-focusable ${t.unavailable ? 'm-unavail' : ''}" data-mi="${i}" style="flex:1">
-              <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
+              <img src="${esc(musicThumbUrl(t, false))}" data-vid="${esc(t.videoId || '')}" alt="" referrerpolicy="no-referrer" loading="${i < 12 ? 'eager' : 'lazy'}" decoding="async">
               <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title || t.videoId)}${t.unavailable ? `<span class="m-unavail-badge">${esc(t.unavailableReason || 'REMOVED')}</span>` : ''}</div><div class="tv-track-sub">${esc(t.artist || 'YouTube Music')}</div></div>
             </button>
             <button type="button" class="chip tv-focusable" data-tvpl-rm="${i}" title="Remove track">×</button>
@@ -1161,18 +1225,21 @@ function renderMusic() {
         <div class="chips-row">
           <label class="tv-file-label tv-focusable" tabindex="0">Import Takeout CSV(s)<input type="file" id="tvpl-csv-file" accept=".csv,.txt" multiple></label>
         </div>
-        <div class="tv-track-list">${pls.length ? pls.map((p) => `
+        <div class="tv-track-list">${pls.length ? pls.map((p) => {
+          const firstT = p.items?.[0];
+          return `
           <button type="button" class="tv-track-row tv-focusable" data-open-pl="${esc(p.id)}">
-            <img src="${esc(p.items?.[0]?.thumbnail || './icon.svg')}" alt="">
+            <img src="${esc(musicThumbUrl(firstT, false))}" data-vid="${esc(firstT?.videoId || '')}" alt="" referrerpolicy="no-referrer" decoding="async">
             <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(p.name)}</div><div class="tv-track-sub">${(p.items || []).length} songs</div></div>
             <span style="color:var(--ct-text-dim);font-size:0.85rem">Open ›</span>
-          </button>`).join('') : `<div class="tv-loading">No playlists yet — create one above or import from YouTube Music!</div>`}</div>`;
+          </button>`;
+        }).join('') : `<div class="tv-loading">No playlists yet — create one above or import from YouTube Music!</div>`}</div>`;
     }
   } else {
     bodyHtml = `
       ${mTab === 'now' && state.musicCur ? `
         <div class="tv-now-panel">
-          <img src="${esc(state.musicCur.thumbnail)}" alt="" class="tv-now-art">
+          <img src="${esc(musicThumbUrl(state.musicCur, true))}" data-vid="${esc(state.musicCur.videoId || '')}" alt="" class="tv-now-art" referrerpolicy="no-referrer" decoding="async">
           <div style="flex:1;min-width:0">
             <h2 style="margin:0 0 6px;font-size:1.5rem">${esc(state.musicCur.title)}</h2>
             <div style="font-size:0.95rem;color:var(--ct-text-muted);margin-bottom:16px">${esc(state.musicCur.artist)}</div>
@@ -1196,7 +1263,7 @@ function renderMusic() {
       <div class="tv-track-list">${list.map((t, i) => `
         <div style="display:flex;gap:8px;align-items:center">
           <button type="button" class="tv-track-row tv-focusable" data-mi="${i}" style="flex:1">
-            <img src="${esc(t.thumbnail)}" alt="" loading="lazy" decoding="async">
+            <img src="${esc(musicThumbUrl(t, false))}" data-vid="${esc(t.videoId || '')}" alt="" referrerpolicy="no-referrer" loading="${i < 12 ? 'eager' : 'lazy'}" decoding="async">
             <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(t.title)}</div><div class="tv-track-sub">${esc(t.artist)}</div></div>
           </button>
           <button type="button" class="chip tv-focusable" data-tvm-addpl="${i}" title="Add to Playlist">＋</button>
@@ -1219,6 +1286,7 @@ function renderMusic() {
     </div>
     ${bodyHtml}
   `;
+  hideBrokenImgs(pane);
   pane.querySelectorAll('[data-mt]').forEach((b) => b.onclick = () => { state.musicTab = b.dataset.mt; renderMusic(); });
   pane.querySelector('#tvm-kbd')?.addEventListener('click', () => openTvKeyboard(pane.querySelector('#tvm-input'), (q) => loadMusic(q), 'Search Music'));
   pane.querySelector('#tvm-form')?.addEventListener('submit', (e) => {
@@ -1299,7 +1367,13 @@ async function playMusic(queue, idx) {
   tvMusicMode = 'audio';
   state.musicQueue = queue; state.musicIdx = idx; state.musicCur = tr; state.musicTab = 'now';
   store.musicHistory = [tr, ...store.musicHistory.filter((h) => h.videoId !== tr.videoId)].slice(0, 60); saveStore();
-  document.getElementById('tmp-art').src = tr.thumbnail;
+  const tmpArt = document.getElementById('tmp-art');
+  if (tmpArt) {
+    tmpArt.dataset.fbStep = '0';
+    tmpArt.dataset.vid = tr.videoId || '';
+    tmpArt.src = musicThumbUrl(tr, false);
+    attachMusicImgFallback(tmpArt);
+  }
   document.getElementById('tmp-title').textContent = tr.title;
   document.getElementById('tmp-artist').textContent = tr.artist;
   const audio = document.getElementById('tv-audio-el');
@@ -3123,9 +3197,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.15',
+  version: '2.3.16',
   headline: "What's New in ClearTube TV",
   added: [
+    'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
     'Clean SVG music player controls (Play, Pause, Prev, Next) matching the video player style',
     'Infinite scrolling restored on Home — keeps loading fresh videos as you scroll down',
     'Fixed scrolling back up on Twitch pages & profiles (D-pad Up stays inside the page so Following / Back / Follow are always reachable)',

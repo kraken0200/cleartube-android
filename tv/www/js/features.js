@@ -353,13 +353,17 @@ function walkPlaylistItems(node, out = [], seen = new Set()) {
       const title = runs(r.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text) || 'Track';
       const sub = runs(r.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text);
       const thumbs = r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+      let thumbUrl = thumbs.slice(-1)[0]?.url || '';
+      if (thumbUrl.startsWith('//')) thumbUrl = `https:${thumbUrl}`;
+      if (/^https?:\/\/i\.ytimg\.com\/vi\//i.test(thumbUrl)) thumbUrl = `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`;
+      else if (/googleusercontent\.com/i.test(thumbUrl)) thumbUrl = thumbUrl.replace(/=w\d+-h\d+/i, '=w120-h120');
       const unavail = r.musicItemRendererDisplayPolicy === 'MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT'
         || /^\[(deleted|private) video\]$/i.test(title);
       out.push({
         videoId: vid,
         title,
         artist: sub.split('•')[0]?.trim() || 'Artist',
-        thumbnail: thumbs.slice(-1)[0]?.url || `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`,
+        thumbnail: thumbUrl || `https://i.ytimg.com/vi/${vid}/mqdefault.jpg`,
         unavailable: unavail,
         unavailableReason: unavail ? 'Removed' : ''
       });
