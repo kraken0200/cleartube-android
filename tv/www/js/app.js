@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.2.2', localVersionCode: 25, latestVersion: '',
+  localVersion: '2.2.3', localVersionCode: 26, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -975,14 +975,17 @@ function renderTwitch() {
         <input type="text" class="tv-input tv-focusable" id="twt-add-inp" placeholder="Follow any username (e.g. shroud)...">
         <button type="submit" class="chip tw tv-focusable" style="height:46px;padding:0 24px">+ Follow</button>
       </form>
-      <div class="tv-track-list">${store.twitchFollows.map((f) => {
+      <div class="tv-track-list">${[...store.twitchFollows]
+        .sort((a, b) => (state.twFollowStatuses[b.login.toLowerCase()]?.isLive ? 1 : 0) - (state.twFollowStatuses[a.login.toLowerCase()]?.isLive ? 1 : 0))
+        .map((f) => {
         const st = state.twFollowStatuses[f.login.toLowerCase()];
+        const isLive = Boolean(st?.isLive);
         return `<div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="tv-track-row tv-focusable" data-tw-prof="${esc(f.login)}" style="flex:1">
+          <button type="button" class="tv-track-row tv-focusable" ${isLive ? `data-tw-play="${esc(f.login)}"` : `data-tw-prof="${esc(f.login)}"`} style="flex:1${isLive ? ';border-color:rgba(235,4,0,0.38)' : ''}">
             ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
-            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(f.displayName)} ${st?.isLive ? '<span style="color:#ff6b6b">● LIVE</span>' : ''}</div><div class="tv-track-sub">${st?.isLive ? esc(`${st.game || 'Live'} · ${st.viewersText}`) : `@${esc(f.login)} · Offline`}</div></div>
+            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(f.displayName)} ${isLive ? '<span style="color:#ff6b6b">● LIVE</span>' : ''}</div><div class="tv-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText} · Press OK to watch`) : `@${esc(f.login)} · Offline`}</div></div>
           </button>
-          ${st?.isLive ? `<button type="button" class="chip tw tv-focusable" data-tw-play="${esc(f.login)}">Watch</button>` : ''}
+          ${isLive ? `<button type="button" class="chip tv-focusable" data-tw-prof="${esc(f.login)}">Profile</button>` : ''}
         </div>`;
       }).join('') || `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}</div>
     ` : `

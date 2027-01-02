@@ -219,8 +219,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.5.1',
-  localVersionCode: 25,
+  localVersion: '2.5.2',
+  localVersionCode: 26,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -1166,14 +1166,16 @@ function renderTwitch() {
         <input type="text" id="tw-add-follow-input" placeholder="Follow Twitch username (e.g. shroud)...">
         <button type="submit" class="m-pill-btn tw" style="height:28px">+ Follow</button>
       </form>
-      ${store.twitchFollows.length ? store.twitchFollows.map((f) => {
+      ${store.twitchFollows.length ? [...store.twitchFollows]
+        .sort((a, b) => (state.twFollowStatuses[b.login.toLowerCase()]?.isLive ? 1 : 0) - (state.twFollowStatuses[a.login.toLowerCase()]?.isLive ? 1 : 0))
+        .map((f) => {
         const st = state.twFollowStatuses[f.login.toLowerCase()];
         const isLive = Boolean(st?.isLive);
         return `
-        <div class="m-track-row" data-tw-prof="${esc(f.login)}">
+        <div class="m-track-row" ${isLive ? `data-tw-play="${esc(f.login)}"` : `data-tw-prof="${esc(f.login)}"`} style="${isLive ? 'border-color:rgba(235,4,0,0.32)' : ''}">
           ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
-          <div style="flex:1;min-width:0"><div class="m-track-title">${esc(f.displayName)} ${isLive ? '<span class="m-ed-badge" style="background:rgba(235,4,0,0.2);color:#ff6b6b">● LIVE</span>' : ''}</div><div class="m-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText}`) : `@${esc(f.login)} · Offline`}</div></div>
-          ${isLive ? `<button type="button" class="m-pill-btn tw" data-tw-play="${esc(f.login)}" style="height:28px">Watch</button>` : ''}
+          <div style="flex:1;min-width:0"><div class="m-track-title">${esc(f.displayName)} ${isLive ? '<span class="m-ed-badge" style="background:rgba(235,4,0,0.2);color:#ff6b6b">● LIVE</span>' : ''}</div><div class="m-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText} · Tap to watch`) : `@${esc(f.login)} · Offline`}</div></div>
+          ${isLive ? `<button type="button" class="m-pill-btn" data-tw-prof="${esc(f.login)}" style="height:28px">Profile</button>` : ''}
           <button type="button" class="m-pill-btn" data-tw-unfollow="${esc(f.login)}">×</button>
         </div>`;
       }).join('') : `<div class="m-card-meta">Tap + Follow on any Twitch stream or enter a username above.</div>`}
