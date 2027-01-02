@@ -471,12 +471,13 @@ async function probeMidStreamOk(url, contentLength = 0) {
   }
 }
 
-export function buildJsApiEmbedUrl(videoId, startSec = 0) {
+export function buildJsApiEmbedUrl(videoId, startSec = 0, showSubtitles = false) {
   const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
     ? `&origin=${encodeURIComponent(window.location.origin)}`
     : '';
   const start = startSec > 2 ? `&start=${Math.floor(startSec)}` : '';
-  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1${start}${origin}`;
+  const cc = showSubtitles ? '&cc_load_policy=1&cc_lang_pref=en' : '&cc_load_policy=0';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3${cc}&modestbranding=1&enablejsapi=1${start}${origin}`;
 }
 
 export async function ytGetStream(videoId) {

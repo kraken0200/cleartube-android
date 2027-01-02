@@ -255,8 +255,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.7',
-  localVersionCode: 35,
+  localVersion: '2.6.8',
+  localVersionCode: 36,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -1450,7 +1450,7 @@ async function openYtVideo(videoId, title = '', channel = '', opts = {}) {
 
     const resumeSec = !stream.isLive ? getSavedResumeTime(videoId) : 0;
     const patchedEmbed = stream.mode === 'jsapi'
-      ? buildJsApiEmbedUrl(videoId, resumeSec)
+      ? buildJsApiEmbedUrl(videoId, resumeSec, store.showSubtitles === true)
       : stream.embedUrl && resumeSec > 0 && !/[?&]start=/.test(stream.embedUrl)
         ? `${stream.embedUrl}${stream.embedUrl.includes('?') ? '&' : '?'}start=${resumeSec}`
         : stream.embedUrl;
@@ -1770,6 +1770,7 @@ function renderWatch() {
               ? `<button type="button" class="m-live-btn" id="w-live">● LIVE</button>`
               : `<span style="font-size:0.7rem;color:#fff" id="w-time">0:00</span>`}
             ${s.qualities?.length > 1 ? `<select class="m-q-sel" id="w-q">${s.qualities.map((q, i) => `<option value="${i}" ${i === state.watchQualityIdx ? 'selected' : ''}>${esc(q.label)}</option>`).join('')}</select>` : ''}
+            <button type="button" class="m-pbtn" id="w-cc" aria-label="Subtitles" style="opacity:${store.showSubtitles === true ? '1' : '0.55'};${store.showSubtitles === true ? 'border-bottom:2px solid var(--ct-accent);' : ''}">CC</button>
             <button type="button" class="m-pbtn" id="w-fs" aria-label="Fullscreen">${M_ICONS.fs}</button>
           </div>
         </div>`}
@@ -1931,7 +1932,7 @@ function renderWatch() {
       ...s,
       mode: 'jsapi',
       resumeSec: Math.max(0, Math.floor(atTime || s.resumeSec || 0)),
-      embedUrl: buildJsApiEmbedUrl(s.videoId, atTime || s.resumeSec || 0),
+      embedUrl: buildJsApiEmbedUrl(s.videoId, atTime || s.resumeSec || 0, store.showSubtitles === true),
       qualities: [
         { label: 'Auto', ytQ: 'default' },
         { label: '1080p', ytQ: 'hd1080' },
@@ -2027,10 +2028,21 @@ function renderWatch() {
     const ytCmd = (func, args = []) => {
       try { iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {}
     };
+    const applySubs = (on) => {
+      if (on) {
+        ytCmd('loadModule', ['captions']);
+        ytCmd('setOption', ['captions', 'track', { languageCode: 'en' }]);
+      } else {
+        ytCmd('setOption', ['captions', 'track', {}]);
+        ytCmd('unloadModule', ['captions']);
+        ytCmd('unloadModule', ['cc']);
+      }
+    };
     const sendListen = () => {
       try {
         iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
         if (s.resumeSec > 2) ytCmd('seekTo', [s.resumeSec, true]);
+        applySubs(store.showSubtitles === true);
       } catch {}
     };
     iframe?.addEventListener('load', () => {
@@ -2052,10 +2064,13 @@ function renderWatch() {
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
-          if (msg.info.playerState === 1 && !jsapiResumed && s.resumeSec > 2) {
-            if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
-            jsapiResumed = true;
-            toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+          if (msg.info.playerState === 1) {
+            if (store.showSubtitles !== true) applySubs(false);
+            if (!jsapiResumed && s.resumeSec > 2) {
+              if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
+              jsapiResumed = true;
+              toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+            }
           }
           if (msg.info.playerState === 0 && !endedFired && !s.isLive) {
             endedFired = true;
@@ -2094,6 +2109,7 @@ function renderWatch() {
       seekBy: (d) => ctl.seekTo(curTime + d),
       setMuted: (m) => { muted = !!m; ytCmd(muted ? 'mute' : 'unMute'); },
       isMuted: () => muted,
+      setSubtitles: (on) => applySubs(!!on),
       setQuality: (idx) => { const q = s.qualities?.[idx]?.ytQ || 'default'; ytCmd('setPlaybackQuality', [q]); }
     };
     state.mobileCtl = ctl;
@@ -2268,6 +2284,26 @@ function renderWatch() {
       if (progKey && store.watchProgress?.[progKey]) { delete store.watchProgress[progKey]; saveStore(); }
       if (!isTw && !s.isLive) setTimeout(() => playNextVideo(), 450);
     });
+    const applyVideoSubs = (on) => {
+      try {
+        const tracks = video.textTracks;
+        if (tracks) {
+          let shown = false;
+          for (let i = 0; i < tracks.length; i++) {
+            if (on && !shown && (tracks[i].kind === 'subtitles' || tracks[i].kind === 'captions')) {
+              tracks[i].mode = 'showing';
+              shown = true;
+            } else {
+              tracks[i].mode = 'disabled';
+            }
+          }
+        }
+        if (hls && hls.subtitleTracks?.length) hls.subtitleTrack = on ? 0 : -1;
+      } catch {}
+    };
+    applyVideoSubs(store.showSubtitles === true);
+    video.addEventListener('loadedmetadata', () => applyVideoSubs(store.showSubtitles === true));
+    video.textTracks?.addEventListener?.('addtrack', () => applyVideoSubs(store.showSubtitles === true));
     ctl = {
       getTime: () => video.currentTime || 0,
       getDuration: () => video.duration || s.durationSec || 1,
@@ -2288,6 +2324,7 @@ function renderWatch() {
         else video.muted = muted;
       },
       isMuted: () => (syncAudio ? syncAudio.muted : video.muted),
+      setSubtitles: (on) => applyVideoSubs(!!on),
       setQuality: null
     };
     state.mobileCtl = ctl;
@@ -2307,6 +2344,14 @@ function renderWatch() {
     const nm = !ctl?.isMuted();
     ctl?.setMuted(nm);
     e.currentTarget.innerHTML = nm ? M_ICONS.mute : M_ICONS.vol;
+  });
+  pane.querySelector('#w-cc')?.addEventListener('click', (e) => {
+    store.showSubtitles = store.showSubtitles !== true;
+    saveStore();
+    ctl?.setSubtitles?.(store.showSubtitles);
+    e.currentTarget.style.opacity = store.showSubtitles ? '1' : '0.55';
+    e.currentTarget.style.borderBottom = store.showSubtitles ? '2px solid var(--ct-accent)' : '';
+    toast(store.showSubtitles ? 'Subtitles ON' : 'Subtitles OFF');
   });
   const flashSeek = (side) => {
     const el = document.getElementById(side === 'l' ? 'w-flash-l' : 'w-flash-r');
@@ -2670,6 +2715,10 @@ function renderSettings() {
         <span>Continuous Play (Autoplay)</span>
         <button type="button" class="m-pill-btn ${store.autoPlay !== false ? 'primary' : ''}" id="set-autoplay">${store.autoPlay !== false ? 'ON' : 'OFF'}</button>
       </div>
+      <div class="m-sec-head" style="margin:2px 0 0">
+        <span>Subtitles / Captions</span>
+        <button type="button" class="m-pill-btn ${store.showSubtitles === true ? 'primary' : ''}" id="set-subs">${store.showSubtitles === true ? 'ON' : 'OFF'}</button>
+      </div>
     </div>
 
     <div class="m-set-card">
@@ -2809,6 +2858,11 @@ function renderSettings() {
     store.autoPlay = store.autoPlay === false;
     saveStore(); renderSettings();
     toast(store.autoPlay !== false ? 'Continuous Play ON' : 'Continuous Play OFF');
+  });
+  pane.querySelector('#set-subs')?.addEventListener('click', () => {
+    store.showSubtitles = store.showSubtitles !== true;
+    saveStore(); renderSettings();
+    toast(store.showSubtitles ? 'Subtitles ON' : 'Subtitles OFF');
   });
   pane.querySelectorAll('[data-int]').forEach((b) => b.onclick = () => {
     const t = b.dataset.int;
@@ -3050,9 +3104,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.7',
+  version: '2.6.8',
   headline: "What's New in ClearTube",
   added: [
+    'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',
     'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs (not just Watch History)',
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
     'Auto update check every time you open with an Update Now / Later popup',

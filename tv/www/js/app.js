@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.7', localVersionCode: 36, latestVersion: '',
+  localVersion: '2.3.8', localVersionCode: 37, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -1299,7 +1299,7 @@ async function openYtVideo(videoId, title = '', channel = '') {
     store.history = [{ videoId, title: realTitle, channel: realChannel, channelId: realChId, thumbnail: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` }, ...store.history.filter((h) => h.videoId !== videoId)].slice(0, 120); saveStore();
     const resumeSec = !stream.isLive ? getSavedResumeTime(videoId) : 0;
     const patchedEmbed = stream.mode === 'jsapi'
-      ? buildJsApiEmbedUrl(videoId, resumeSec)
+      ? buildJsApiEmbedUrl(videoId, resumeSec, store.showSubtitles === true)
       : stream.embedUrl && resumeSec > 0 && !/[?&]start=/.test(stream.embedUrl)
         ? `${stream.embedUrl}${stream.embedUrl.includes('?') ? '&' : '?'}start=${resumeSec}`
         : stream.embedUrl;
@@ -1569,6 +1569,7 @@ function renderWatch() {
               <button type="button" class="p-btn tv-focusable" id="tvw-r10">${ICONS.rew}<span>10s</span></button>
               <button type="button" class="p-btn tv-focusable" id="tvw-f10"><span>10s</span>${ICONS.fwd}</button>
               <button type="button" class="p-btn tv-focusable" id="tvw-mute">${ICONS.vol}</button>
+              <button type="button" class="p-btn tv-focusable" id="tvw-cc" style="opacity:${store.showSubtitles === true ? '1' : '0.55'};${store.showSubtitles === true ? 'border-color:var(--ct-accent);' : ''}">CC</button>
               ${s.isLive ? `<button type="button" class="p-btn live-pill tv-focusable" id="tvw-live">● LIVE</button>` : `<span class="p-time" id="tvw-time">0:00</span>`}
             </div>
             <div class="ctrl-right">
@@ -1671,7 +1672,7 @@ function renderWatch() {
       ...s,
       mode: 'jsapi',
       resumeSec: Math.max(0, Math.floor(atTime || s.resumeSec || 0)),
-      embedUrl: buildJsApiEmbedUrl(s.videoId, atTime || s.resumeSec || 0),
+      embedUrl: buildJsApiEmbedUrl(s.videoId, atTime || s.resumeSec || 0, store.showSubtitles === true),
       qualities: [
         { label: 'Auto', ytQ: 'default' },
         { label: '1080p', ytQ: 'hd1080' },
@@ -1749,10 +1750,21 @@ function renderWatch() {
         iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
       } catch {}
     };
+    const applySubs = (on) => {
+      if (on) {
+        ytCmd('loadModule', ['captions']);
+        ytCmd('setOption', ['captions', 'track', { languageCode: 'en' }]);
+      } else {
+        ytCmd('setOption', ['captions', 'track', {}]);
+        ytCmd('unloadModule', ['captions']);
+        ytCmd('unloadModule', ['cc']);
+      }
+    };
     const sendListen = () => {
       try {
         iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
         if (s.resumeSec > 2) ytCmd('seekTo', [s.resumeSec, true]);
+        applySubs(store.showSubtitles === true);
       } catch {}
     };
     iframe?.addEventListener('load', () => {
@@ -1773,10 +1785,13 @@ function renderWatch() {
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
-          if (msg.info.playerState === 1 && !jsapiResumed && s.resumeSec > 2) {
-            if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
-            jsapiResumed = true;
-            toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+          if (msg.info.playerState === 1) {
+            if (store.showSubtitles !== true) applySubs(false);
+            if (!jsapiResumed && s.resumeSec > 2) {
+              if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
+              jsapiResumed = true;
+              toast(`Resumed at ${fmtTime(s.resumeSec)}`);
+            }
           }
           if (msg.info.playerState === 0 && !s.isLive && s.videoId && store.watchProgress?.[s.videoId]) {
             delete store.watchProgress[s.videoId];
@@ -1810,6 +1825,7 @@ function renderWatch() {
       seekBy: (d) => ctl.seekTo(curTime + d),
       setMuted: (m) => { muted = !!m; ytCmd(muted ? 'mute' : 'unMute'); },
       isMuted: () => muted,
+      setSubtitles: (on) => applySubs(!!on),
       setQuality: (idx) => { const q = s.qualities?.[idx]?.ytQ || 'default'; ytCmd('setPlaybackQuality', [q]); }
     };
     state.playerCtl = ctl;
@@ -1952,6 +1968,26 @@ function renderWatch() {
     video.addEventListener('ended', () => {
       if (progKey && store.watchProgress?.[progKey]) { delete store.watchProgress[progKey]; saveStore(); }
     });
+    const applyVideoSubs = (on) => {
+      try {
+        const tracks = video.textTracks;
+        if (tracks) {
+          let shown = false;
+          for (let i = 0; i < tracks.length; i++) {
+            if (on && !shown && (tracks[i].kind === 'subtitles' || tracks[i].kind === 'captions')) {
+              tracks[i].mode = 'showing';
+              shown = true;
+            } else {
+              tracks[i].mode = 'disabled';
+            }
+          }
+        }
+        if (hls && hls.subtitleTracks?.length) hls.subtitleTrack = on ? 0 : -1;
+      } catch {}
+    };
+    applyVideoSubs(store.showSubtitles === true);
+    video.addEventListener('loadedmetadata', () => applyVideoSubs(store.showSubtitles === true));
+    video.textTracks?.addEventListener?.('addtrack', () => applyVideoSubs(store.showSubtitles === true));
     ctl = {
       getTime: () => video.currentTime || 0,
       getDuration: () => video.duration || s.durationSec || 1,
@@ -1974,6 +2010,7 @@ function renderWatch() {
         else video.muted = muted;
       },
       isMuted: () => (syncAudio ? syncAudio.muted : video.muted),
+      setSubtitles: (on) => applyVideoSubs(!!on),
       setQuality: null
     };
     state.playerCtl = ctl;
@@ -1995,6 +2032,15 @@ function renderWatch() {
     e.currentTarget.innerHTML = nm ? ICONS.mute : ICONS.vol;
     bumpHud(fakeVid);
   };
+  ov.querySelector('#tvw-cc')?.addEventListener('click', (e) => {
+    store.showSubtitles = store.showSubtitles !== true;
+    saveStore();
+    ctl?.setSubtitles?.(store.showSubtitles);
+    e.currentTarget.style.opacity = store.showSubtitles ? '1' : '0.55';
+    e.currentTarget.style.borderColor = store.showSubtitles ? 'var(--ct-accent)' : '';
+    toast(store.showSubtitles ? 'Subtitles ON' : 'Subtitles OFF');
+    bumpHud(fakeVid);
+  });
 
   // Drag + touch scrub on the timeline bar (also D-pad focusable via #tv-scrub-btn!)
   const tvScrub = ov.querySelector('#tv-scrub-btn');
@@ -2322,6 +2368,7 @@ function renderSettings() {
         <button type="button" class="chip primary tv-focusable" id="tvl-adblock">Update Rules Now</button>
         <button type="button" class="chip tv-focusable ${store.ecoMode ? 'primary' : ''}" id="tvl-eco">Firestick Eco: ${store.ecoMode ? 'ON' : 'OFF'}</button>
         <button type="button" class="chip tv-focusable ${store.sponsorBlock ? 'primary' : ''}" id="tvl-sb">SponsorBlock: ${store.sponsorBlock ? 'ON' : 'OFF'}</button>
+        <button type="button" class="chip tv-focusable ${store.showSubtitles === true ? 'primary' : ''}" id="tvl-subs">Subtitles: ${store.showSubtitles === true ? 'ON' : 'OFF'}</button>
         <button type="button" class="chip tv-focusable" id="tvs-reset-layout">Reset Layout</button>
       </div>
     </div>
@@ -2425,6 +2472,11 @@ function renderSettings() {
   };
   pane.querySelector('#tvl-eco').onclick = () => { store.ecoMode = !store.ecoMode; saveStore(); applyTheme(); renderSettings(); toast(store.ecoMode ? 'Firestick Eco Mode ON' : 'Balanced Mode ON'); };
   pane.querySelector('#tvl-sb').onclick = () => { store.sponsorBlock = !store.sponsorBlock; saveStore(); renderSettings(); };
+  pane.querySelector('#tvl-subs')?.addEventListener('click', () => {
+    store.showSubtitles = store.showSubtitles !== true;
+    saveStore(); renderSettings();
+    toast(store.showSubtitles ? 'Subtitles ON' : 'Subtitles OFF');
+  });
   pane.querySelector('#tvcta-tog-setup')?.addEventListener('click', () => { state.cloudShowSetup = !state.cloudShowSetup; renderSettings(); });
   const bindKbdInp = (inpSel, btnSel, title) => {
     const inp = pane.querySelector(inpSel);
@@ -2702,9 +2754,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.7',
+  version: '2.3.8',
   headline: "What's New in ClearTube TV",
   added: [
+    'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',
     'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs',
     'TV Keep-Awake — stays awake continuously while watching & for 30 min after last remote press',
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
