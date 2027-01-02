@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('clearTube', {
     clearQueue: () => ipcRenderer.invoke('local:queue-clear'),
     exportBackup: () => ipcRenderer.invoke('local:export'),
     importBackup: () => ipcRenderer.invoke('local:import'),
+    mergeCloud: (data) => ipcRenderer.invoke('local:merge-cloud', data),
     toggleLikedSong: (track) => ipcRenderer.invoke('local:music-like', track),
     addMusicHistory: (track) => ipcRenderer.invoke('local:music-history-add', track),
     clearMusicHistory: () => ipcRenderer.invoke('local:music-history-clear'),

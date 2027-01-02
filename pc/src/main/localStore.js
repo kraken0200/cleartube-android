@@ -888,6 +888,23 @@ class LocalAccountStore {
     this._feedCache.at = 0;
     return this.getSnapshot();
   }
+
+  mergeCloud(src) {
+    if (!src || typeof src !== 'object') return this.getSnapshot();
+    if (Array.isArray(src.subscriptions)) this.data.subscriptions = src.subscriptions;
+    if (Array.isArray(src.twitchFollows)) this.data.twitchFollows = src.twitchFollows;
+    if (Array.isArray(src.watchLater)) this.data.watchLater = src.watchLater;
+    if (Array.isArray(src.history)) this.data.history = src.history;
+    if (Array.isArray(src.searchHistory)) this.data.searchHistory = src.searchHistory;
+    if (Array.isArray(src.likedSongs)) this.data.likedSongs = src.likedSongs;
+    if (Array.isArray(src.musicHistory)) this.data.musicHistory = src.musicHistory;
+    if (Array.isArray(src.musicPlaylists) && src.musicPlaylists.length) this.data.musicPlaylists = src.musicPlaylists;
+    if (src.progress && typeof src.progress === 'object') this.data.progress = src.progress;
+    else if (src.watchProgress && typeof src.watchProgress === 'object') this.data.progress = src.watchProgress;
+    saveData(this.data);
+    this._feedCache.at = 0;
+    return this.getSnapshot();
+  }
 }
 
 module.exports = {

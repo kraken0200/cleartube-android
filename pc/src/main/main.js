@@ -582,6 +582,7 @@ function registerIpc() {
     fs.writeFileSync(result.filePath, localStore.exportBackup(), 'utf8');
     return { ok: true, filePath: result.filePath };
   });
+  ipcMain.handle('local:merge-cloud', (_event, merged) => ({ ok: true, data: localStore.mergeCloud(merged) }));
   ipcMain.handle('local:import', async () => {
     if (!mainWindow) return { ok: false, canceled: true };
     const result = await dialog.showOpenDialog(mainWindow, {

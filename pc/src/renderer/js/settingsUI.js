@@ -343,14 +343,65 @@ function renderAdvanced(settings) {
   `;
 }
 
+function renderAccount(cloudMeta = {}) {
+  const sess = cloudMeta.session;
+  const cfg = cloudMeta.config || { autoSync: true };
+  if (sess) {
+    return `
+      <div class="ctrl-group">
+        <span class="ctrl-group-label">ClearTube Account</span>
+        <div style="background:var(--ct-surface);border:1px solid var(--ct-border);border-radius:10px;padding:12px;margin-bottom:10px">
+          <div style="font-weight:700;font-size:0.9rem">${escapeAttr(sess.user?.email || 'Signed in')}</div>
+          <div style="font-size:0.78rem;color:var(--ct-text-dim);margin-top:3px">Connected across PC, Android, iOS &amp; TV${cloudMeta.lastSync ? ` · Synced ${escapeAttr(cloudMeta.lastSync)}` : ''}</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary" id="pc-cta-sync" ${cloudMeta.busy ? 'disabled' : ''}>${cloudMeta.busy ? 'Syncing...' : 'Sync Now'}</button>
+          <button type="button" class="btn" id="pc-cta-autosync">Auto-Sync: ${cfg.autoSync !== false ? 'ON' : 'OFF'}</button>
+          <button type="button" class="btn" id="pc-cta-signout">Sign Out</button>
+        </div>
+      </div>`;
+  }
+  return `
+    <div class="ctrl-group">
+      <span class="ctrl-group-label">ClearTube Account (Cross-Device Sync)</span>
+      <p style="margin:0 0 10px;font-size:0.8rem;line-height:1.45;color:var(--ct-text-muted)">Sign in with your ClearTube Account to sync subscriptions, Twitch follows, watch history, resume timestamps &amp; music playlists across PC, Phone, Tablet, iPhone &amp; TV.</p>
+      <form id="pc-cta-form" style="display:flex;flex-direction:column;gap:8px">
+        <input type="email" id="pc-cta-email" class="local-input" placeholder="Email address" value="${escapeAttr(cloudMeta.draftEmail || '')}" autocomplete="email" style="width:100%;height:34px;padding:0 10px">
+        <input type="password" id="pc-cta-pass" class="local-input" placeholder="Password (6+ characters)" autocomplete="current-password" style="width:100%;height:34px;padding:0 10px">
+        ${cloudMeta.error ? `<div style="color:#fb7185;font-size:0.78rem">${escapeAttr(cloudMeta.error)}</div>` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
+          <button type="submit" class="btn btn-primary" id="pc-cta-signin" style="flex:1;justify-content:center" ${cloudMeta.busy ? 'disabled' : ''}>${cloudMeta.busy ? 'Working...' : 'Sign In'}</button>
+          <button type="button" class="btn" id="pc-cta-signup" style="flex:1;justify-content:center" ${cloudMeta.busy ? 'disabled' : ''}>Create Account</button>
+        </div>
+      </form>
+    </div>`;
+}
+
 export function renderDrawerTab(container, tab, settings, engineInfo, stateMeta, handlers) {
-  if (tab === 'appearance') container.innerHTML = renderAppearance(settings);
+  if (tab === 'account') container.innerHTML = renderAccount(stateMeta?.cloud);
+  else if (tab === 'appearance') container.innerHTML = renderAppearance(settings);
   else if (tab === 'layout') container.innerHTML = renderLayout(settings);
   else if (tab === 'playback') container.innerHTML = renderPlayback(settings, stateMeta);
   else if (tab === 'shield') container.innerHTML = renderEngine(engineInfo, settings);
   else if (tab === 'music') container.innerHTML = renderMusicTab(settings);
   else if (tab === 'profiles') container.innerHTML = renderProfiles();
   else container.innerHTML = renderAdvanced(settings);
+
+  if (tab === 'account') {
+    const emailEl = container.querySelector('#pc-cta-email');
+    const passEl = container.querySelector('#pc-cta-pass');
+    container.querySelector('#pc-cta-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      handlers.cloudSignIn?.(emailEl?.value?.trim() || '', passEl?.value || '');
+    });
+    container.querySelector('#pc-cta-signup')?.addEventListener('click', () => {
+      handlers.cloudSignUp?.(emailEl?.value?.trim() || '', passEl?.value || '');
+    });
+    container.querySelector('#pc-cta-sync')?.addEventListener('click', () => handlers.cloudSync?.());
+    container.querySelector('#pc-cta-autosync')?.addEventListener('click', () => handlers.cloudToggleAuto?.());
+    container.querySelector('#pc-cta-signout')?.addEventListener('click', () => handlers.cloudSignOut?.());
+    return;
+  }
 
   container.querySelectorAll('[data-theme-pick]').forEach((el) => el.addEventListener('click', () => handlers.update({ theme: el.dataset.themePick }, true)));
   container.querySelectorAll('[data-accent-pick]').forEach((el) => el.addEventListener('click', () => handlers.update({ accent: el.dataset.accentPick }, true)));

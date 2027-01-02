@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, CATEGORIES, CATEGORY_QUERIES, THEMES } from './defaults.js';
+import { getCloudConfig, setCloudConfig, getCloudSession, cloudSignIn, cloudSignUp, cloudSignOut, cloudSyncNow } from './cloudSync.js';
 import { icon } from './icons.js';
 import { applyThemeSettings } from './theme.js';
 import { renderDrawerTab, renderPopoverToggles } from './settingsUI.js';
@@ -2527,14 +2528,73 @@ function getStudioHandlers() {
     clearStreamCache: async () => { await window.clearTube.engine.clearCache(); toast('Cache cleared'); },
     exportProfile: async () => { const r = await window.clearTube.settings.exportProfile(state.settings); if (r?.ok) toast('Profile exported'); },
     importProfile: async () => { const r = await window.clearTube.settings.importProfile(); if (r?.ok && r.settings) { state.settings = { ...DEFAULT_SETTINGS, ...r.settings }; applyThemeSettings(state.settings, state.engineInfo); renderDrawer(); toast('Profile imported'); } },
-    resetSettings: async () => { state.settings = { ...DEFAULT_SETTINGS, ...(await window.clearTube.settings.reset()) }; applyThemeSettings(state.settings, state.engineInfo); renderDrawer(); toast('Reset to defaults'); }
+    resetSettings: async () => { state.settings = { ...DEFAULT_SETTINGS, ...(await window.clearTube.settings.reset()) }; applyThemeSettings(state.settings, state.engineInfo); renderDrawer(); toast('Reset to defaults'); },
+    cloudSignIn: async (email, pass) => {
+      state.cloudDraftEmail = email; state.cloudError = ''; state.cloudBusy = true; renderDrawer();
+      try {
+        await cloudSignIn(email, pass);
+        state.cloudDraftEmail = '';
+        toast('Signed in! Syncing your library...');
+        await runPcCloudSync(true);
+      } catch (err) { state.cloudError = err?.message || 'Sign in failed.'; }
+      finally { state.cloudBusy = false; renderDrawer(); }
+    },
+    cloudSignUp: async (email, pass) => {
+      state.cloudDraftEmail = email; state.cloudError = ''; state.cloudBusy = true; renderDrawer();
+      try {
+        const r = await cloudSignUp(email, pass);
+        if (r.needsConfirm) state.cloudError = r.message;
+        else { state.cloudDraftEmail = ''; toast('Account created & signed in!'); await runPcCloudSync(true); }
+      } catch (err) { state.cloudError = err?.message || 'Could not create account.'; }
+      finally { state.cloudBusy = false; renderDrawer(); }
+    },
+    cloudSync: () => runPcCloudSync(true),
+    cloudToggleAuto: () => {
+      const c = getCloudConfig();
+      setCloudConfig({ autoSync: !c.autoSync });
+      toast(!c.autoSync ? 'Cloud Auto-Sync ON' : 'Cloud Auto-Sync OFF');
+      renderDrawer();
+    },
+    cloudSignOut: async () => {
+      await cloudSignOut();
+      state.cloudLastSync = '';
+      toast('Signed out (local library kept safe).');
+      renderDrawer();
+    }
   };
+}
+
+async function runPcCloudSync(manual = false) {
+  if (!getCloudSession()) return;
+  state.cloudBusy = true;
+  if (state.drawerOpen && state.drawerTab === 'account') renderDrawer();
+  try {
+    const res = await cloudSyncNow(state.localData || {});
+    if (res?.merged && hasBridge && window.clearTube.local?.mergeCloud) {
+      const saved = await window.clearTube.local.mergeCloud(res.merged);
+      if (saved?.data) state.localData = saved.data;
+    }
+    state.cloudLastSync = res.syncedAt || '';
+    renderSidebarChannels?.();
+    renderSidebarTwitch?.();
+    if (manual) toast(`Synced with ClearTube Account (${state.cloudLastSync})`);
+  } catch (err) {
+    if (manual) toast(`Sync failed: ${err?.message || err}`);
+  } finally {
+    state.cloudBusy = false;
+    if (state.drawerOpen && state.drawerTab === 'account') renderDrawer();
+  }
 }
 
 function renderDrawer() {
   document.querySelectorAll('.drawer-tab').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === state.drawerTab));
   const body = document.getElementById('drawer-body');
-  if (body) renderDrawerTab(body, state.drawerTab, state.settings, state.engineInfo, { speed: state.speed, loopA: state.loopA, loopB: state.loopB, sleepMins: state.sleepMins }, getStudioHandlers());
+  if (body) {
+    renderDrawerTab(body, state.drawerTab, state.settings, state.engineInfo, {
+      speed: state.speed, loopA: state.loopA, loopB: state.loopB, sleepMins: state.sleepMins,
+      cloud: { session: getCloudSession(), config: getCloudConfig(), busy: state.cloudBusy, lastSync: state.cloudLastSync, error: state.cloudError, draftEmail: state.cloudDraftEmail }
+    }, getStudioHandlers());
+  }
 }
 
 function renderPopover() {
@@ -2559,6 +2619,7 @@ function getCommands() {
     { label: 'Toggle Captions (CC)', group: 'Playback', ic: 'captions', run: () => updateSettings({ captionsEnabled: !state.settings.captionsEnabled }, true) },
     { label: 'Toggle Floating Mini-Player', group: 'Window', ic: 'pip', run: () => window.clearTube.window.toggleMini() },
     { label: 'Keyboard Shortcuts (?)', group: 'Help', ic: 'sparkles', run: () => setShortcutsOpen(true) },
+    { label: 'Sign In / ClearTube Account', group: 'Account', ic: 'user', run: () => setDrawerOpen(true, 'account') },
     { label: 'Open Settings', group: 'UI', ic: 'settings', run: () => setDrawerOpen(true, 'appearance') }
   ];
   for (const t of THEMES) cmds.push({ label: `Switch Theme → ${t.name}`, group: 'Theme', ic: 'palette', run: () => { updateSettings({ theme: t.id }, true); toast(`Theme: ${t.name}`); } });
@@ -2799,8 +2860,8 @@ function bindChromeEvents() {
 
   document.getElementById('btn-zen-toggle')?.addEventListener('click', () => { if (state.isFullscreen) toggleFullscreen(false); updateSettings({ zenMode: !state.settings.zenMode }, true); });
   document.getElementById('btn-zen-exit')?.addEventListener('click', () => updateSettings({ zenMode: false }, true));
-  document.getElementById('btn-customize')?.addEventListener('click', () => setDrawerOpen(!state.drawerOpen));
-  document.getElementById('btn-sidebar-customize')?.addEventListener('click', () => setDrawerOpen(true, 'appearance'));
+  document.getElementById('btn-customize')?.addEventListener('click', () => setDrawerOpen(!state.drawerOpen, getCloudSession() ? state.drawerTab : 'account'));
+  document.getElementById('btn-sidebar-customize')?.addEventListener('click', () => setDrawerOpen(true, getCloudSession() ? 'appearance' : 'account'));
   document.getElementById('btn-drawer-close')?.addEventListener('click', () => setDrawerOpen(false));
   document.querySelectorAll('.drawer-tab').forEach((t) => t.addEventListener('click', () => { state.drawerTab = t.dataset.tab; renderDrawer(); }));
   document.querySelectorAll('.sidebar .nav-item[data-view]').forEach((b) => b.addEventListener('click', () => {
@@ -3018,6 +3079,7 @@ async function init() {
 
   loadHomeCategory('All', true);
   backfillSubscriptionAvatars();
+  if (getCloudConfig().autoSync && getCloudSession()) setTimeout(() => runPcCloudSync(false), 2200);
 }
 
 init();
