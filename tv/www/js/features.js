@@ -8,7 +8,9 @@ const YTM_CTX = { client: { clientName: 'WEB_REMIX', clientVersion: '1.20250401.
 const TAB_PARAMS = {
   videos: 'EgZ2aWRlb3PyBgQKAjoA',
   shorts: 'EgZzaG9ydHPyBgUKA5oBAA%3D%3D',
-  live: 'EgdzdHJlYW1z8gYECgJ6AA%3D%3D'
+  live: 'EgdzdHJlYW1z8gYECgJ6AA%3D%3D',
+  series: 'EglwbGF5bGlzdHPyBgoKCEIGCgIQaCIA',
+  playlists: 'EglwbGF5bGlzdHPyBgoKCEIGCgIQaCIA'
 };
 
 function runs(obj) {
@@ -136,6 +138,162 @@ function walkChannelVideos(node, out = [], seen = new Set()) {
   return out;
 }
 
+function normalizeSeriesThumb(url) {
+  let u = String(url || '').trim();
+  if (!u) return '';
+  if (u.startsWith('//')) u = `https:${u}`;
+  const m = u.match(/^https?:\/\/i\.ytimg\.com\/vi\/([\w-]{11})/i);
+  if (m) return `https://i.ytimg.com/vi/${m[1]}/mqdefault.jpg`;
+  return u;
+}
+
+function walkChannelPlaylists(node, out = [], seen = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) walkChannelPlaylists(x, out, seen); return out; }
+  const lv = node.lockupViewModel;
+  if (lv?.contentId && /^(PL|OLAK|UU|FL|RD)/i.test(lv.contentId) && !seen.has(lv.contentId)) {
+    const ct = lv.contentType || '';
+    if (!ct || /PLAYLIST|PODCAST|COURSE/i.test(ct)) {
+      seen.add(lv.contentId);
+      const lmd = lv.metadata?.lockupMetadataViewModel || {};
+      const title = lmd.title?.content || runs(lmd.title) || 'Series';
+      const imgModel = lv.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel
+        || lv.contentImage?.thumbnailViewModel;
+      const srcs = imgModel?.image?.sources || [];
+      const rawThumb = srcs.slice(-1)[0]?.url || srcs[0]?.url || '';
+      const vidMatch = rawThumb.match(/\/vi\/([\w-]{11})/i);
+      let countText = '';
+      for (const ov of (imgModel?.overlays || [])) {
+        for (const bg of (ov.thumbnailOverlayBadgeViewModel?.thumbnailBadges || [])) {
+          const t = bg?.thumbnailBadgeViewModel?.text;
+          if (t && !countText) countText = t;
+        }
+        for (const bg of (ov.thumbnailBottomOverlayViewModel?.badges || [])) {
+          const t = bg?.thumbnailBadgeViewModel?.text;
+          if (t && !countText) countText = t;
+        }
+      }
+      const rows = lmd.metadata?.contentMetadataViewModel?.metadataRows || [];
+      const metaParts = [];
+      for (const r of rows) {
+        for (const p of (r.metadataParts || [])) {
+          const t = p?.text?.content || '';
+          if (t && !/view full playlist/i.test(t)) metaParts.push(t);
+        }
+      }
+      out.push({
+        playlistId: lv.contentId,
+        videoId: vidMatch ? vidMatch[1] : '',
+        title,
+        videoCountText: countText || metaParts.find((x) => /video|episode|lesson/i.test(x)) || '',
+        subtitle: metaParts.slice(0, 2).join(' · '),
+        thumbnail: normalizeSeriesThumb(rawThumb)
+      });
+      return out;
+    }
+  }
+  const gp = node.gridPlaylistRenderer || node.playlistRenderer;
+  if (gp?.playlistId && !seen.has(gp.playlistId)) {
+    seen.add(gp.playlistId);
+    const title = runs(gp.title) || 'Series';
+    const rawThumb = gp.thumbnail?.thumbnails?.slice(-1)[0]?.url
+      || gp.thumbnails?.[0]?.thumbnails?.slice(-1)[0]?.url || '';
+    const vidMatch = rawThumb.match(/\/vi\/([\w-]{11})/i);
+    const countText = runs(gp.videoCountText || gp.videoCountShortText)
+      || (gp.videoCount ? `${gp.videoCount} videos` : '');
+    out.push({
+      playlistId: gp.playlistId,
+      videoId: vidMatch ? vidMatch[1] : '',
+      title,
+      videoCountText: countText,
+      subtitle: runs(gp.publishedTimeText || gp.shortBylineText) || '',
+      thumbnail: normalizeSeriesThumb(rawThumb)
+    });
+    return out;
+  }
+  for (const k of Object.keys(node)) walkChannelPlaylists(node[k], out, seen);
+  return out;
+}
+
+function walkPlaylistEpisodes(node, out = [], seen = new Set()) {
+  const fromLockup = walkChannelVideos(node, out, seen);
+  const walkPv = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(walkPv); return; }
+    const pv = n.playlistVideoRenderer;
+    if (pv?.videoId && !seen.has(pv.videoId)) {
+      seen.add(pv.videoId);
+      const dur = runs(pv.lengthText);
+      const title = runs(pv.title) || 'Video';
+      out.push({
+        videoId: pv.videoId,
+        title,
+        views: runs(pv.videoInfo) || '',
+        age: '',
+        duration: dur,
+        isLive: false,
+        thumbnail: `https://i.ytimg.com/vi/${pv.videoId}/mqdefault.jpg`
+      });
+      return;
+    }
+    for (const k of Object.keys(n)) walkPv(n[k]);
+  };
+  walkPv(node);
+  return fromLockup;
+}
+
+export async function ytGetChannelMore(continuationToken, tab = 'videos', channelMeta = {}) {
+  if (!continuationToken) return { items: [], continuation: null };
+  const next = await postJson('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+    context: YT_CTX,
+    continuation: continuationToken
+  });
+  const isSeries = tab === 'series' || tab === 'playlists';
+  const items = isSeries
+    ? walkChannelPlaylists(next)
+    : walkChannelVideos(next).map((it) => ({
+        ...it,
+        channel: channelMeta.name || it.channel || '',
+        channelId: channelMeta.channelId || it.channelId || '',
+        avatar: channelMeta.avatar || ''
+      }));
+  return { items, continuation: findContinuation(next) };
+}
+
+export async function ytGetPlaylistSeries(playlistId, continuation = null) {
+  const cleanId = String(playlistId || '').replace(/^VL/, '').trim();
+  if (!cleanId) throw new Error('Invalid series ID.');
+  const payload = continuation
+    ? { context: YT_CTX, continuation }
+    : { context: YT_CTX, browseId: `VL${cleanId}` };
+  const data = await postJson('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', payload);
+  const title = !continuation
+    ? (runs(data?.header?.playlistHeaderRenderer?.title)
+        || data?.metadata?.playlistMetadataRenderer?.title
+        || runs(data?.header?.pageHeaderRenderer?.pageTitle)
+        || 'Series')
+    : '';
+  const description = !continuation
+    ? (runs(data?.header?.playlistHeaderRenderer?.descriptionText)
+        || data?.metadata?.playlistMetadataRenderer?.description
+        || '')
+    : '';
+  const videoCountText = !continuation
+    ? (runs(data?.header?.playlistHeaderRenderer?.numVideosText)
+        || runs(data?.header?.playlistHeaderRenderer?.stats?.[0])
+        || '')
+    : '';
+  const items = walkPlaylistEpisodes(data?.contents || data);
+  return {
+    playlistId: cleanId,
+    title,
+    description,
+    videoCountText,
+    continuation: findContinuation(data?.contents || data),
+    items
+  };
+}
+
 export async function ytGetChannel(channelIdOrInput, tab = 'videos') {
   let browseId = String(channelIdOrInput || '').trim();
   if (!/^UC[\w-]{20,}$/.test(browseId)) {
@@ -187,12 +345,15 @@ export async function ytGetChannel(channelIdOrInput, tab = 'videos') {
     }
   }
 
-  const items = walkChannelVideos(data?.contents || data).slice(0, 48).map((it) => ({
-    ...it,
-    channel: name,
-    channelId: browseId,
-    avatar
-  }));
+  const isSeries = tab === 'series' || tab === 'playlists';
+  const items = isSeries
+    ? walkChannelPlaylists(data?.contents || data)
+    : walkChannelVideos(data?.contents || data).slice(0, 48).map((it) => ({
+        ...it,
+        channel: name,
+        channelId: browseId,
+        avatar
+      }));
 
   return {
     channelId: browseId,
@@ -203,6 +364,7 @@ export async function ytGetChannel(channelIdOrInput, tab = 'videos') {
     subscribersText,
     videosCountText,
     description,
+    tab,
     continuation: findContinuation(data?.contents || data),
     url: `https://www.youtube.com/channel/${browseId}`,
     items
@@ -397,6 +559,12 @@ function findContinuation(node) {
   }
   if (node.continuationEndpoint?.continuationCommand?.token) {
     return node.continuationEndpoint.continuationCommand.token;
+  }
+  if (node.continuationItemViewModel?.continuationCommand?.token) {
+    return node.continuationItemViewModel.continuationCommand.token;
+  }
+  if (node.continuationItemViewModel?.trigger?.continuationCommand?.token) {
+    return node.continuationItemViewModel.trigger.continuationCommand.token;
   }
   if (node.nextContinuationData?.continuation) return node.nextContinuationData.continuation;
   for (const k of Object.keys(node)) {

@@ -4,7 +4,7 @@ import {
   twitchCheckFollowedLive, stripTwitchAdLines, syncAdblockRules, getAdblockRulesVersion, getAdblockStatus, fmtTime
 } from './api.js';
 import {
-  ytGetChannel, fetchSubscribedFeed, fetchMoreSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
+  ytGetChannel, ytGetChannelMore, ytGetPlaylistSeries, fetchSubscribedFeed, fetchMoreSubscribedFeed, parseAnySubsFile, parseTakeoutHistoryJson,
   ytmImportPlaylistByUrl, parseTakeoutMusicCsv, hydrateMusicTracks,
   ytGetWatchMeta, ytGetComments
 } from './features.js';
@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.23',
-  localVersionCode: 51,
+  localVersion: '2.6.24',
+  localVersionCode: 52,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -1468,9 +1468,31 @@ function toggleSub(ch) {
   return true;
 }
 
+let chObs = null;
+let chLoadingMore = false;
+
+function detachChObs() {
+  if (chObs) { chObs.disconnect(); chObs = null; }
+}
+
+function attachChObs() {
+  detachChObs();
+  const sent = document.getElementById('ch-sentinel');
+  const ch = state.channelPage;
+  if (!sent || !ch) return;
+  const activeCont = state.activeSeries ? state.activeSeries.continuation : ch.continuation;
+  if (!activeCont) return;
+  chObs = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting) && state.tab === 'channel') loadMoreChannel();
+  }, { root: document.getElementById('m-stage'), rootMargin: '420px' });
+  chObs.observe(sent);
+}
+
 async function openChannelPage(channelIdOrHandle, tab = 'videos') {
   if (!channelIdOrHandle) return;
+  detachChObs();
   state.channelTab = tab;
+  state.activeSeries = null;
   state.channelLoading = true;
   state.channelPage = null;
   switchTab('channel');
@@ -1482,6 +1504,74 @@ async function openChannelPage(channelIdOrHandle, tab = 'videos') {
   } finally {
     state.channelLoading = false;
     renderChannel();
+  }
+}
+
+async function openChannelSeries(playlistId, fallback = {}) {
+  const ch = state.channelPage;
+  if (!ch || !playlistId) return;
+  detachChObs();
+  state.seriesLoading = true;
+  state.activeSeries = { playlistId, title: fallback.title || 'Series', description: '', videoCountText: fallback.videoCountText || '', continuation: null, items: [] };
+  renderChannel();
+  try {
+    const res = await ytGetPlaylistSeries(playlistId, null);
+    if (state.channelPage?.channelId !== ch.channelId) return;
+    state.activeSeries = {
+      playlistId: res.playlistId,
+      title: res.title || fallback.title || 'Series',
+      description: res.description || '',
+      videoCountText: res.videoCountText || fallback.videoCountText || '',
+      continuation: res.continuation || null,
+      items: res.items || []
+    };
+  } catch (e) {
+    toast(`Couldn't load series: ${e.message}`);
+    state.activeSeries = null;
+  } finally {
+    state.seriesLoading = false;
+    renderChannel();
+  }
+}
+
+async function loadMoreChannel() {
+  const ch = state.channelPage;
+  if (chLoadingMore || !ch) return;
+  const inSeries = Boolean(state.activeSeries);
+  const cont = inSeries ? state.activeSeries.continuation : ch.continuation;
+  if (!cont) return;
+  chLoadingMore = true;
+  const btn = document.getElementById('ch-load-more');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading more...'; }
+  const stage = document.getElementById('m-stage');
+  const prevScroll = stage ? stage.scrollTop : 0;
+  try {
+    if (inSeries) {
+      const res = await ytGetPlaylistSeries(state.activeSeries.playlistId, cont);
+      const seen = new Set(state.activeSeries.items.map((x) => x.videoId));
+      const fresh = (res.items || []).filter((x) => x?.videoId && !seen.has(x.videoId));
+      state.activeSeries.items.push(...fresh);
+      state.activeSeries.continuation = res.continuation || null;
+    } else {
+      const res = await ytGetChannelMore(cont, state.channelTab, ch);
+      const isSeriesTab = state.channelTab === 'series';
+      const seen = new Set(ch.items.map((x) => (isSeriesTab ? x.playlistId : x.videoId)));
+      const fresh = (res.items || []).filter((x) => {
+        const key = isSeriesTab ? x?.playlistId : x?.videoId;
+        return key && !seen.has(key);
+      });
+      ch.items.push(...fresh);
+      ch.continuation = res.continuation || null;
+    }
+    if (state.tab === 'channel') {
+      renderChannel();
+      if (stage) stage.scrollTop = prevScroll;
+    }
+  } catch (e) {
+    toast(`Load more failed: ${e.message}`);
+    if (btn) { btn.disabled = false; btn.textContent = 'Load More'; }
+  } finally {
+    chLoadingMore = false;
   }
 }
 
@@ -1502,6 +1592,51 @@ function renderChannel() {
     return;
   }
   const subbed = isSubscribed(ch.channelId);
+  const ser = state.activeSeries;
+  const isSeriesTab = state.channelTab === 'series';
+  const chTabs = [['videos', 'Videos'], ['shorts', 'Shorts'], ['live', 'Live'], ['series', 'Series']];
+  let bodyHtml = '';
+  if (ser) {
+    if (state.seriesLoading) {
+      bodyHtml = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><button type="button" class="m-pill-btn" id="ch-ser-back">← Series</button><span style="font-weight:800">${esc(ser.title)}</span></div><div class="m-loading"><div class="m-spinner"></div>Loading series episodes...</div>`;
+    } else {
+      bodyHtml = `
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+          <button type="button" class="m-pill-btn" id="ch-ser-back">← Series</button>
+          ${ser.items.length ? `<button type="button" class="m-pill-btn primary" id="ch-ser-play1">${M_ICONS.play}<span>Play Episode 1</span></button>` : ''}
+        </div>
+        <div class="m-sec-head" style="margin-top:0"><span>${esc(ser.title)}${ser.videoCountText ? ` · ${esc(ser.videoCountText)}` : ` (${ser.items.length})`}</span></div>
+        ${ser.description ? `<div class="m-card-meta" style="margin:-4px 0 10px;line-height:1.35">${esc(ser.description.slice(0, 260))}${ser.description.length > 260 ? '…' : ''}</div>` : ''}
+        ${ser.items.length ? `<div class="m-grid">${ser.items.map((v, idx) => `
+          <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(ch.name)}">
+            <div class="m-thumb"><img src="${esc(v.thumbnail)}" data-vid="${esc(v.videoId)}" alt="" referrerpolicy="no-referrer" loading="${idx < 10 ? 'eager' : 'lazy'}" decoding="async">${resumeOverlayHtml(v.videoId)}<span class="m-badge" style="left:8px;right:auto;background:rgba(0,0,0,0.75)">Ep ${idx + 1}</span>${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}</div>
+            <div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${[v.views, v.age].filter(Boolean).map(esc).join(' · ')}</div></div></div>
+          </article>`).join('')}</div>` : `<div class="m-loading">No episodes found in this series.</div>`}
+        ${ser.continuation ? `<div style="text-align:center;padding:16px 0 24px"><button type="button" class="m-pill-btn" id="ch-load-more">Load More Episodes</button><div id="ch-sentinel" style="height:2px"></div></div>` : ''}`;
+    }
+  } else if (isSeriesTab) {
+    bodyHtml = ch.items.length ? `
+      <div class="m-grid">${ch.items.map((pl, idx) => `
+        <article class="m-card" data-ch-series="${esc(pl.playlistId)}" data-ser-t="${esc(pl.title)}" data-ser-c="${esc(pl.videoCountText || '')}">
+          <div class="m-thumb">
+            <img src="${esc(pl.thumbnail || './icon.svg')}" ${pl.videoId ? `data-vid="${esc(pl.videoId)}"` : ''} alt="" referrerpolicy="no-referrer" loading="${idx < 10 ? 'eager' : 'lazy'}" decoding="async">
+            <span class="m-badge" style="background:rgba(12,14,20,0.88);border:1px solid rgba(255,255,255,0.2)">${esc(pl.videoCountText || 'SERIES')}</span>
+          </div>
+          <div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(pl.title)}</h3><div class="m-card-meta">${esc(pl.subtitle || pl.videoCountText || 'YouTube Series')}</div></div></div>
+        </article>`).join('')}</div>
+      ${ch.continuation ? `<div style="text-align:center;padding:16px 0 24px"><button type="button" class="m-pill-btn" id="ch-load-more">Load More Series</button><div id="ch-sentinel" style="height:2px"></div></div>` : ''}`
+      : `<div class="m-loading">No series or playlists found on this channel.</div>`;
+  } else {
+    bodyHtml = ch.items.length ? `
+      <div class="m-grid">${ch.items.map((v, idx) => `
+        <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(ch.name)}">
+          <div class="m-thumb"><img src="${esc(v.thumbnail)}" data-vid="${esc(v.videoId)}" alt="" referrerpolicy="no-referrer" loading="${idx < 10 ? 'eager' : 'lazy'}" decoding="async">${resumeOverlayHtml(v.videoId)}${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div>
+          <div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${[v.views, v.age].filter(Boolean).map(esc).join(' · ')}</div></div></div>
+        </article>`).join('')}</div>
+      ${ch.continuation ? `<div style="text-align:center;padding:16px 0 24px"><button type="button" class="m-pill-btn" id="ch-load-more">Load More</button><div id="ch-sentinel" style="height:2px"></div></div>` : ''}`
+      : `<div class="m-loading">No items on this tab.</div>`;
+  }
+
   pane.innerHTML = `
     <div style="display:flex;gap:8px;margin-bottom:10px">
       <button type="button" class="m-pill-btn" id="ch-back">← Back</button>
@@ -1511,7 +1646,7 @@ function renderChannel() {
       <div class="m-ch-banner">${ch.banner ? `<img src="${esc(ch.banner)}" alt="" referrerpolicy="no-referrer">` : ''}</div>
       <div class="m-ch-body">
         <div class="m-ch-left">
-          <span class="m-ch-big-av">${esc(ch.name.charAt(0).toUpperCase())}${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="">` : ''}</span>
+          <span class="m-ch-big-av">${esc(ch.name.charAt(0).toUpperCase())}${ch.avatar ? `<img src="${esc(ch.avatar)}" alt="" referrerpolicy="no-referrer">` : ''}</span>
           <div style="min-width:0">
             <div style="font-size:1.1rem;font-weight:800">${esc(ch.name)}</div>
             <div class="m-card-meta">${[ch.handle, ch.subscribersText, ch.videosCountText].filter(Boolean).map(esc).join(' · ')}</div>
@@ -1521,21 +1656,25 @@ function renderChannel() {
       </div>
       ${ch.description ? `<div class="m-ch-bio">${esc(ch.description)}</div>` : ''}
       <div class="m-chips" style="padding:0 12px 10px">
-        ${['videos', 'shorts', 'live'].map((t) => `<button type="button" class="m-chip ${state.channelTab === t ? 'active' : ''}" data-ch-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}
+        ${chTabs.map(([id, lbl]) => `<button type="button" class="m-chip ${state.channelTab === id ? 'active' : ''}" data-ch-tab="${id}">${lbl}</button>`).join('')}
       </div>
     </section>
-    ${ch.items.length ? `<div class="m-grid">${ch.items.map((v) => `
-      <article class="m-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(ch.name)}">
-        <div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">${resumeOverlayHtml(v.videoId)}${v.duration ? `<span class="m-badge ${v.isLive ? 'live' : ''}">${esc(v.duration)}</span>` : ''}</div>
-        <div class="m-card-info"><div style="min-width:0"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${[v.views, v.age].filter(Boolean).map(esc).join(' · ')}</div></div></div>
-      </article>`).join('')}</div>` : `<div class="m-loading">No items on this tab.</div>`}
+    ${bodyHtml}
   `;
   hideBrokenImgs(pane);
   pane.querySelector('#ch-back').onclick = goBack;
   pane.querySelector('#ch-home').onclick = goHome;
   pane.querySelector('#ch-sub-btn').onclick = () => { toggleSub(ch); renderChannel(); };
   pane.querySelectorAll('[data-ch-tab]').forEach((b) => b.onclick = () => openChannelPage(ch.channelId, b.dataset.chTab));
+  pane.querySelector('#ch-ser-back')?.addEventListener('click', () => { state.activeSeries = null; renderChannel(); });
+  pane.querySelector('#ch-ser-play1')?.addEventListener('click', () => {
+    const first = state.activeSeries?.items?.[0];
+    if (first) openYtVideo(first.videoId, first.title, ch.name);
+  });
+  pane.querySelectorAll('[data-ch-series]').forEach((el) => el.onclick = () => openChannelSeries(el.dataset.chSeries, { title: el.dataset.serT, videoCountText: el.dataset.serC }));
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh));
+  pane.querySelector('#ch-load-more')?.addEventListener('click', loadMoreChannel);
+  attachChObs();
 }
 
 function getMusicEndMode() {
@@ -4135,9 +4274,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.23',
+  version: '2.6.24',
   headline: "What's New in ClearTube",
   added: [
+    'Series tab on every YouTube channel (next to Videos, Shorts & Live) — browse all series/playlists with infinite scroll & full numbered episode viewer',
     'Loading spinner overlay on Twitch VODs, Twitch Live, and YouTube videos — shows Loading/Buffering instead of Play/Pause until playback actually begins',
     'Real vertical YouTube Shorts feed — swipe up/down to scroll Shorts smoothly with auto-play, tap to pause, Mute, Save & Shuffle',
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
