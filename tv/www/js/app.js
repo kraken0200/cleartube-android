@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.5', localVersionCode: 34, latestVersion: '',
+  localVersion: '2.3.6', localVersionCode: 35, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -1807,11 +1807,32 @@ function renderWatch() {
       video.addEventListener('timeupdate', () => { if (!video.paused) alignAudio(false); });
       syncAudio.addEventListener('error', () => { if (!isTw) fallbackToJsApi(video.currentTime); });
     }
-    if (activeQ.isHls && window.Hls?.isSupported()) {
+    let triedNative = false;
+    let triedHls = false;
+    let hlsNetErrs = 0;
+    let hlsMediaErrs = 0;
+    const canNativeHls = Boolean(activeQ.isHls && video.canPlayType?.('application/vnd.apple.mpegurl'));
+
+    const startNativeSrc = () => {
+      triedNative = true;
+      if (hls) { try { hls.destroy(); } catch {} hls = null; }
+      video.src = activeQ.videoUrl;
+      video.load();
+      video.play().catch(() => { paused = true; syncDom(); });
+    };
+
+    const startHlsJs = () => {
+      if (!activeQ.isHls || !window.Hls?.isSupported()) {
+        if (!triedNative) startNativeSrc();
+        return;
+      }
+      triedHls = true;
+      hlsNetErrs = 0;
+      hlsMediaErrs = 0;
       const cfg = store.ecoMode
         ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
         : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
-      if (isTw && window.Hls.DefaultConfig?.loader) {
+      if (isTw && !s.isVod && window.Hls.DefaultConfig?.loader) {
         const BaseLoader = window.Hls.DefaultConfig.loader;
         cfg.loader = class AdStripLoader extends BaseLoader {
           load(ctx, config, cbs) {
@@ -1833,24 +1854,34 @@ function renderWatch() {
         };
       }
       hls = new window.Hls(cfg); hls.loadSource(activeQ.videoUrl); hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => { paused = true; syncDom(); }));
       hls.on(window.Hls.Events.ERROR, (_ev, data) => {
         if (!data?.fatal) return;
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && hlsNetErrs < 2) {
+          hlsNetErrs += 1;
           try { hls.startLoad(); } catch {}
-        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && hlsMediaErrs < 2) {
+          hlsMediaErrs += 1;
           try { hls.recoverMediaError(); } catch {}
         } else {
-          try { hls.destroy(); hls = null; } catch {}
-          video.src = activeQ.videoUrl;
-          video.play().catch(() => {});
+          try { hls.destroy(); } catch {}
+          hls = null;
+          if (!triedNative) startNativeSrc();
+          else toast(isTw ? 'Could not play this VOD — try another quality.' : 'Playback error.');
         }
       });
-    } else {
-      video.src = activeQ.videoUrl;
-      video.play().catch(() => {});
-    }
-    video.addEventListener('error', () => { if (!isTw) fallbackToJsApi(video.currentTime); });
+    };
+
+    if (isTw && s.isVod && canNativeHls) startNativeSrc();
+    else if (activeQ.isHls && window.Hls?.isSupported()) startHlsJs();
+    else startNativeSrc();
+
+    video.addEventListener('error', () => {
+      if (!isTw) { fallbackToJsApi(video.currentTime); return; }
+      if (hls) return;
+      if (!triedHls && activeQ.isHls && window.Hls?.isSupported()) startHlsJs();
+      else toast('Could not play this Twitch video — try another quality.');
+    });
     if (!isTw && !s.isLive && s.resumeSec > 0) {
       const applyResume = () => {
         try { video.currentTime = s.resumeSec; toast(`Resumed at ${fmtTime(s.resumeSec)}`); } catch {}
@@ -2623,7 +2654,7 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.5',
+  version: '2.3.6',
   headline: "What's New in ClearTube TV",
   added: [
     'TV Keep-Awake — stays awake continuously while watching & for 30 min after last remote press',

@@ -255,8 +255,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.5',
-  localVersionCode: 33,
+  localVersion: '2.6.6',
+  localVersionCode: 34,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -1727,7 +1727,7 @@ function renderWatch() {
       ${s.mode === 'embed' ? `<iframe src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>` : `
         ${isJsApi
           ? `<iframe id="w-yt-iframe" src="${esc(s.embedUrl)}" referrerpolicy="strict-origin-when-cross-origin" style="pointer-events:none;border:0;width:100%;height:100%;background:#000" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe><div class="m-jsapi-mask" id="w-jsapi-mask"></div><div class="m-jsapi-top-strip show" id="w-jsapi-top"></div>`
-          : `<video id="w-video" poster="${esc(s.thumbnail)}" playsinline autoplay></video>`}
+          : `<video id="w-video" poster="${esc(s.thumbnail)}" playsinline webkit-playsinline preload="auto" autoplay></video>`}
         <button type="button" class="m-center-play" id="w-center-play" aria-label="Play or Pause">${M_ICONS.pause}</button>
         <div class="m-seek-flash left" id="w-flash-l">« 10s</div>
         <div class="m-seek-flash right" id="w-flash-r">10s »</div>
@@ -2097,11 +2097,46 @@ function renderWatch() {
       video.addEventListener('timeupdate', () => { if (!video.paused) alignAudio(false); });
       syncAudio.addEventListener('error', () => { if (!isTw) fallbackMobileJsApi(video.currentTime); });
     }
-    if (activeQ.isHls && window.Hls?.isSupported()) {
+    let triedNative = false;
+    let triedHls = false;
+    let hlsNetErrs = 0;
+    let hlsMediaErrs = 0;
+    const onIos = (window.Capacitor?.getPlatform?.() || '') === 'ios' || /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const canNativeHls = Boolean(activeQ.isHls && video.canPlayType?.('application/vnd.apple.mpegurl'));
+
+    const tryLowerVodQuality = () => {
+      if (!isTw || !s.isVod || !s.qualities?.length) return false;
+      const nextIdx = (state.watchQualityIdx || 0) + 1;
+      if (nextIdx < s.qualities.length && (s.qualities[nextIdx].height || 0) > 0) {
+        state.watchQualityIdx = nextIdx;
+        toast(`Trying ${s.qualities[nextIdx].label} for this VOD...`);
+        renderWatch();
+        return true;
+      }
+      return false;
+    };
+
+    const startNativeSrc = () => {
+      triedNative = true;
+      if (hls) { try { hls.destroy(); } catch {} hls = null; }
+      video.src = activeQ.videoUrl;
+      video.load();
+      video.play().catch(() => { paused = true; sync(); });
+    };
+
+    const startHlsJs = () => {
+      if (!activeQ.isHls || !window.Hls?.isSupported()) {
+        if (!triedNative) startNativeSrc();
+        return;
+      }
+      triedHls = true;
+      hlsNetErrs = 0;
+      hlsMediaErrs = 0;
       const cfg = store.ecoMode
         ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
         : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
-      if (isTw && window.Hls.DefaultConfig?.loader) {
+      // Skip AdStripLoader on VODs (already ad-free CloudFront manifests)
+      if (isTw && !s.isVod && window.Hls.DefaultConfig?.loader) {
         const BaseLoader = window.Hls.DefaultConfig.loader;
         cfg.loader = class AdStripLoader extends BaseLoader {
           load(ctx, config, cbs) {
@@ -2125,24 +2160,47 @@ function renderWatch() {
       hls = new window.Hls(cfg);
       hls.loadSource(activeQ.videoUrl);
       hls.attachMedia(video);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => { paused = true; sync(); }));
       hls.on(window.Hls.Events.ERROR, (_ev, data) => {
         if (!data?.fatal) return;
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && hlsNetErrs < 2) {
+          hlsNetErrs += 1;
           try { hls.startLoad(); } catch {}
-        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
+        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && hlsMediaErrs < 2) {
+          hlsMediaErrs += 1;
           try { hls.recoverMediaError(); } catch {}
         } else {
-          try { hls.destroy(); hls = null; } catch {}
-          video.src = activeQ.videoUrl;
-          video.play().catch(() => {});
+          try { hls.destroy(); } catch {}
+          hls = null;
+          if (!triedNative) startNativeSrc();
+          else if (!tryLowerVodQuality()) {
+            const p = document.getElementById('w-ad-pill');
+            if (p) p.textContent = 'Playback Error';
+            toast(isTw ? 'Could not play this VOD — try another quality.' : 'Playback error.');
+          }
         }
       });
+    };
+
+    // Twitch VOD CloudFront sends no CORS header — native HLS bypasses CORS on iOS & Android!
+    if (isTw && s.isVod && (onIos || canNativeHls)) {
+      startNativeSrc();
+    } else if (activeQ.isHls && window.Hls?.isSupported()) {
+      startHlsJs();
     } else {
-      video.src = activeQ.videoUrl;
-      video.play().catch(() => {});
+      startNativeSrc();
     }
-    video.addEventListener('error', () => { if (!isTw) fallbackMobileJsApi(video.currentTime); });
+    video.addEventListener('error', () => {
+      if (!isTw) { fallbackMobileJsApi(video.currentTime); return; }
+      if (hls) return; // hls.js handles its own fatal fallback
+      if (!triedHls && activeQ.isHls && window.Hls?.isSupported()) {
+        startHlsJs();
+      } else if (!tryLowerVodQuality()) {
+        const p = document.getElementById('w-ad-pill');
+        if (p) p.textContent = 'Playback Error';
+        toast('Could not play this Twitch video — try another quality.');
+      }
+    });
     if (!isTw && !s.isLive && s.resumeSec > 0) {
       const applyResume = () => {
         try { video.currentTime = s.resumeSec; toast(`Resumed at ${fmtTime(s.resumeSec)}`); } catch {}
@@ -2951,7 +3009,7 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.5',
+  version: '2.6.6',
   headline: "What's New in ClearTube",
   added: [
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',
@@ -2964,6 +3022,8 @@ const WHATS_NEW = {
     '2-tap Clear Watch History button in both Library and Settings'
   ],
   fixed: [
+    'Twitch VOD playback fixed on Android & iOS (native HLS bypasses CloudFront CORS + automatic hls.js & lower-quality fallback)',
+    'Pressing Search / Go / Enter on the mobile keyboard submits search immediately',
     'YouTube "More on YouTube" & top link popups shielded inside our custom overlay player',
     'Live Twitch Following channels sorted first — tap right onto the stream without opening their profile',
     'Triple-layer persistence so updates never wipe your subscriptions or history',
