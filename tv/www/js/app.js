@@ -60,31 +60,52 @@ let cloudPushTimer = null;
 let restoreAttempted = false;
 const BACKUP_FILE = 'cleartube-tv-backup.json';
 
+let cloudSyncRunning = false;
+let cloudSyncQueued = false;
+let lastCloudSyncAt = 0;
+
 function scheduleCloudPush() {
   const cfg = getCloudConfig();
   if (!cfg.autoSync || !isCloudConfigured() || !getCloudSession()) return;
   clearTimeout(cloudPushTimer);
+  // Always pull + smart-merge before pushing so no device ever wipes another device's playlists!
   cloudPushTimer = setTimeout(() => {
-    cloudPush(store).then(() => { state.cloudLastSync = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }).catch(() => {});
+    runCloudSync(false);
   }, 4000);
 }
 
 async function runCloudSync(manual = false) {
   if (!isCloudConfigured() || !getCloudSession()) return;
+  if (cloudSyncRunning) { cloudSyncQueued = true; return; }
+  cloudSyncRunning = true;
   state.cloudBusy = true;
-  if (state.tab === 'settings') renderSettings();
+  if (manual && state.tab === 'settings') renderSettings();
   try {
     const r = await cloudSyncNow(store);
     store = { ...defaultStore, ...r.merged };
     localStorage.setItem(STORE_KEY, JSON.stringify(store));
+    const plugin = window.Capacitor?.Plugins?.ClearTubeUpdater;
+    if (plugin?.savePrefs) {
+      try { plugin.savePrefs({ data: JSON.stringify({ app: 'cleartube-tv', savedAt: new Date().toISOString(), data: store }) }); } catch {}
+    }
     applyTheme();
     state.cloudLastSync = r.syncedAt;
-    if (manual) toast(`Synced with ClearTube Cloud (${r.syncedAt})!`);
+    lastCloudSyncAt = Date.now();
+    if (state.tab === 'music') renderMusic();
+    else if (state.tab === 'subs') renderSubscriptions();
+    else if (state.tab === 'library') renderLibrary();
+    else if (state.tab === 'twitch') renderTwitch();
+    if (manual) toast(`Synced! ${store.musicPlaylists?.length || 0} playlists, ${store.subscriptions?.length || 0} subs`);
   } catch (e) {
     if (manual) toast(`Sync error: ${e.message}`);
   } finally {
+    cloudSyncRunning = false;
     state.cloudBusy = false;
     if (state.tab === 'settings') renderSettings();
+    if (cloudSyncQueued) {
+      cloudSyncQueued = false;
+      scheduleCloudPush();
+    }
   }
 }
 
@@ -196,7 +217,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.9', localVersionCode: 38, latestVersion: '',
+  localVersion: '2.3.10', localVersionCode: 39, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -2793,6 +2814,7 @@ function init() {
     renderSidebarSubs();
     renderSidebarTwitch();
     loadHome('All');
+    if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false);
   });
   const runAutoSync = async () => {
     await syncAdblockRules();
@@ -2800,16 +2822,17 @@ function init() {
     if (state.tab === 'settings') renderSettings();
   };
   setTimeout(() => { checkForUpdate(true); }, 1800);
-  setTimeout(() => { runAutoSync(); if (getCloudConfig().autoSync && getCloudSession()) runCloudSync(false); }, 3500);
+  setTimeout(() => { runAutoSync(); }, 3500);
   setInterval(runAutoSync, 6 * 60 * 60 * 1000);
 }
 
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.9',
+  version: '2.3.10',
   headline: "What's New in ClearTube TV",
   added: [
+    'Fixed Cloud Sync — playlists, songs, subs & history now merge safely across Tablet, Phone, iOS, TV & PC without overwriting',
     'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',
     'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',
     'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs',

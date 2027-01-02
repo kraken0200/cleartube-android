@@ -166,6 +166,29 @@ function dedupeBy(list = [], keyFn) {
   return out;
 }
 
+function mergePlaylists(localList = [], remoteList = []) {
+  const byKey = new Map();
+  const out = [];
+  for (const pl of [...(Array.isArray(localList) ? localList : []), ...(Array.isArray(remoteList) ? remoteList : [])]) {
+    if (!pl || typeof pl !== 'object') continue;
+    const key = String(pl.id || pl.name || '').trim().toLowerCase();
+    if (!key) continue;
+    const nameKey = String(pl.name || '').trim().toLowerCase();
+    const existing = byKey.get(key) || (nameKey ? byKey.get(`n:${nameKey}`) : null);
+    if (!existing) {
+      const items = dedupeBy(pl.items || [], (t) => t.videoId || t.title);
+      const copy = { ...pl, items };
+      byKey.set(key, copy);
+      if (nameKey) byKey.set(`n:${nameKey}`, copy);
+      out.push(copy);
+    } else {
+      existing.items = dedupeBy([...(existing.items || []), ...(pl.items || [])], (t) => t.videoId || t.title);
+      if (!existing.name && pl.name) existing.name = pl.name;
+    }
+  }
+  return out;
+}
+
 export function mergeSyncData(local = {}, remote = {}) {
   const merged = { ...local };
   merged.subscriptions = dedupeBy([...(local.subscriptions || []), ...(remote.subscriptions || [])], (s) => s.channelId || s.name);
@@ -174,15 +197,16 @@ export function mergeSyncData(local = {}, remote = {}) {
   merged.history = dedupeBy([...(local.history || []), ...(remote.history || [])], (h) => h.videoId).slice(0, 120);
   merged.likedSongs = dedupeBy([...(local.likedSongs || []), ...(remote.likedSongs || [])], (t) => t.videoId);
   merged.musicHistory = dedupeBy([...(local.musicHistory || []), ...(remote.musicHistory || [])], (t) => t.videoId).slice(0, 80);
-  merged.musicPlaylists = dedupeBy([...(local.musicPlaylists || []), ...(remote.musicPlaylists || [])], (p) => p.id || p.name);
+  merged.musicPlaylists = mergePlaylists(local.musicPlaylists, remote.musicPlaylists);
+  merged.playlists = mergePlaylists(local.playlists, remote.playlists);
   merged.interests = [...new Set([...(local.interests || []), ...(remote.interests || [])])];
   merged.searchHistory = [...new Set([...(local.searchHistory || []), ...(remote.searchHistory || [])])].slice(0, 20);
-  const wp = { ...(remote.watchProgress || {}) };
-  for (const [vid, lp] of Object.entries(local.watchProgress || {})) {
+  const wp = { ...(remote.watchProgress || remote.progress || {}) };
+  for (const [vid, lp] of Object.entries(local.watchProgress || local.progress || {})) {
     if (!wp[vid] || (lp?.updatedAt || 0) >= (wp[vid]?.updatedAt || 0)) wp[vid] = lp;
   }
   merged.watchProgress = wp;
-  for (const k of ['theme', 'accent', 'corners', 'density', 'cards', 'showHero', 'showHomeShorts', 'autoPlay', 'sponsorBlock']) {
+  for (const k of ['theme', 'accent', 'corners', 'density', 'cards', 'showHero', 'showHomeShorts', 'autoPlay', 'sponsorBlock', 'showSubtitles', 'musicEndMode']) {
     if (merged[k] === undefined && remote[k] !== undefined) merged[k] = remote[k];
   }
   return merged;
