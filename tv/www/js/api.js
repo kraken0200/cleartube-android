@@ -472,8 +472,9 @@ async function probeMidStreamOk(url, contentLength = 0) {
 }
 
 export function buildJsApiEmbedUrl(videoId, startSec = 0, showSubtitles = false) {
-  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
-    ? `&origin=${encodeURIComponent(window.location.origin)}`
+  const rawOrigin = (typeof window !== 'undefined' && window.location?.origin) ? String(window.location.origin) : '';
+  const origin = /^https?:\/\//i.test(rawOrigin)
+    ? `&origin=${encodeURIComponent(rawOrigin)}`
     : '';
   const start = startSec > 2 ? `&start=${Math.floor(startSec)}` : '';
   const cc = showSubtitles ? '&cc_load_policy=1&cc_lang_pref=en' : '&cc_load_policy=0';

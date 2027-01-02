@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.20',
-  localVersionCode: 48,
+  localVersion: '2.6.21',
+  localVersionCode: 49,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -1092,19 +1092,37 @@ let shortsObs = null;
 let shortsLoadingMore = false;
 let shortsActiveIframe = null;
 
+let shortsActiveMedia = null;
+let shortsActiveToken = 0;
+
 function buildShortEmbedUrl(videoId, muted = false) {
-  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
-    ? `&origin=${encodeURIComponent(window.location.origin)}`
+  const rawOrigin = (typeof window !== 'undefined' && window.location?.origin) ? String(window.location.origin) : '';
+  // Never pass capacitor:// or file:// as YouTube origin (causes Error 153 on iOS WKWebView)
+  const origin = /^https?:\/\//i.test(rawOrigin)
+    ? `&origin=${encodeURIComponent(rawOrigin)}`
     : '';
   return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
 }
 
 function sendShortCmd(func, args = []) {
+  if (shortsActiveMedia && shortsActiveMedia.tagName === 'VIDEO') {
+    if (func === 'playVideo') shortsActiveMedia.play().catch(() => {});
+    else if (func === 'pauseVideo') shortsActiveMedia.pause();
+    else if (func === 'mute') shortsActiveMedia.muted = true;
+    else if (func === 'unMute') shortsActiveMedia.muted = false;
+    return;
+  }
   try { shortsActiveIframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {}
 }
 
 function stopActiveShort() {
+  shortsActiveToken++;
   if (shortsObs) { shortsObs.disconnect(); shortsObs = null; }
+  if (shortsActiveMedia) {
+    try { shortsActiveMedia.pause(); shortsActiveMedia.removeAttribute('src'); shortsActiveMedia.load?.(); } catch {}
+    shortsActiveMedia.remove();
+    shortsActiveMedia = null;
+  }
   if (shortsActiveIframe) {
     try { shortsActiveIframe.src = 'about:blank'; } catch {}
     shortsActiveIframe.remove();
@@ -1154,7 +1172,7 @@ function shortSlideHtml(v, i, total) {
 function bindShortSlide(slide, i) {
   hideBrokenImgs(slide);
   slide.querySelector('[data-short-tap]')?.addEventListener('click', () => {
-    if (i !== shortsActiveIdx || !shortsActiveIframe) { activateShortSlide(i); return; }
+    if (i !== shortsActiveIdx || (!shortsActiveIframe && !shortsActiveMedia)) { activateShortSlide(i); return; }
     shortsPaused = !shortsPaused;
     sendShortCmd(shortsPaused ? 'pauseVideo' : 'playVideo');
     const ic = slide.querySelector('[data-short-ic]');
@@ -1201,7 +1219,7 @@ function bindShortSlide(slide, i) {
   });
 }
 
-function activateShortSlide(idx) {
+async function activateShortSlide(idx) {
   if (state.tab !== 'shorts') return;
   const v = state.shortsVideos[idx];
   if (!v) return;
@@ -1209,25 +1227,72 @@ function activateShortSlide(idx) {
   const slide = feed?.querySelector(`[data-short-slide="${idx}"]`);
   const frame = slide?.querySelector('.m-short-frame');
   if (!frame) return;
-  if (shortsActiveIframe && shortsActiveIdx === idx && frame.contains(shortsActiveIframe)) return;
+  const existing = shortsActiveMedia || shortsActiveIframe;
+  if (existing && shortsActiveIdx === idx && frame.contains(existing)) return;
 
   pauseAllMusic();
   document.getElementById('m-mini-music').style.display = 'none';
+  if (shortsActiveMedia) {
+    try { shortsActiveMedia.pause(); shortsActiveMedia.removeAttribute('src'); shortsActiveMedia.load?.(); } catch {}
+    shortsActiveMedia.remove();
+    shortsActiveMedia = null;
+  }
   if (shortsActiveIframe) {
     try { shortsActiveIframe.src = 'about:blank'; } catch {}
     shortsActiveIframe.remove();
     shortsActiveIframe = null;
   }
+  const token = ++shortsActiveToken;
   shortsActiveIdx = idx;
   shortsPaused = false;
 
-  const iframe = document.createElement('iframe');
-  iframe.className = 'm-short-iframe';
-  iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
-  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-  iframe.src = buildShortEmbedUrl(v.videoId, shortsMuted);
-  frame.appendChild(iframe);
-  shortsActiveIframe = iframe;
+  const isIos = (window.Capacitor?.getPlatform?.() || '') === 'ios' || /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const mountIframe = () => {
+    if (token !== shortsActiveToken || state.tab !== 'shorts') return;
+    const iframe = document.createElement('iframe');
+    iframe.className = 'm-short-iframe';
+    iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    iframe.src = buildShortEmbedUrl(v.videoId, shortsMuted);
+    frame.appendChild(iframe);
+    shortsActiveIframe = iframe;
+  };
+
+  if (isIos) {
+    // On iOS WKWebView, native HLS/MP4 in <video> avoids YouTube Error 153 completely
+    try {
+      const s = await ytGetStream(v.videoId);
+      if (token !== shortsActiveToken || state.tab !== 'shorts') return;
+      const directQ = s?.qualities?.[0];
+      if ((s?.mode === 'hls' || s?.mode === 'mp4') && directQ?.videoUrl) {
+        const vidEl = document.createElement('video');
+        vidEl.className = 'm-short-iframe';
+        vidEl.style.objectFit = 'cover';
+        vidEl.setAttribute('playsinline', '');
+        vidEl.setAttribute('webkit-playsinline', '');
+        vidEl.loop = true;
+        vidEl.autoplay = true;
+        vidEl.muted = shortsMuted;
+        vidEl.src = directQ.videoUrl;
+        vidEl.addEventListener('error', () => {
+          if (shortsActiveMedia === vidEl) {
+            vidEl.remove();
+            shortsActiveMedia = null;
+            mountIframe();
+          }
+        }, { once: true });
+        frame.appendChild(vidEl);
+        shortsActiveMedia = vidEl;
+        vidEl.play().catch(() => {});
+      } else {
+        mountIframe();
+      }
+    } catch {
+      mountIframe();
+    }
+  } else {
+    mountIframe();
+  }
 
   if (idx >= state.shortsVideos.length - 3) loadMoreShorts();
 }
@@ -3069,8 +3134,11 @@ function renderWatch() {
       });
     };
 
-    // Twitch VOD CloudFront sends no CORS header — native HLS bypasses CORS on iOS & Android!
-    if (isTw && s.isVod && (onIos || canNativeHls)) {
+    // Prefer native Apple AVPlayer HLS on iOS (smooth hardware playback & avoids Error 153 / CORS issues).
+    // Live Twitch streams keep hls.js so AdStripLoader strips ads.
+    if (onIos && canNativeHls && !(isTw && !s.isVod)) {
+      startNativeSrc();
+    } else if (isTw && s.isVod && (onIos || canNativeHls)) {
       startNativeSrc();
     } else if (activeQ.isHls && window.Hls?.isSupported()) {
       startHlsJs();
@@ -3955,7 +4023,7 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.20',
+  version: '2.6.21',
   headline: "What's New in ClearTube",
   added: [
     'Real vertical YouTube Shorts feed — swipe up/down to scroll Shorts smoothly with auto-play, tap to pause, Mute, Save & Shuffle',
@@ -3979,6 +4047,7 @@ const WHATS_NEW = {
     '2-tap Clear Watch History button in both Library and Settings'
   ],
   fixed: [
+    'Fixed iOS "Video player configuration error" (Error 153) — prefers native Apple AVPlayer HLS on iPhone/iPad & removes invalid capacitor:// YouTube origin',
     'Fixed accent colors — tinted button fills, gradients, glows, and active cards now match the selected colorway instead of staying red',
     'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
     'Music playback fixed — songs no longer show "Unavailable — skipping" thanks to an automatic ad-free YouTube audio bridge fallback',

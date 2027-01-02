@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.19', localVersionCode: 48, latestVersion: '',
+  localVersion: '2.3.20', localVersionCode: 49, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -806,8 +806,9 @@ let tvShortPaused = false;
 let tvShortsLoadingMore = false;
 
 function buildTvShortEmbedUrl(videoId, muted = false) {
-  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
-    ? `&origin=${encodeURIComponent(window.location.origin)}`
+  const rawOrigin = (typeof window !== 'undefined' && window.location?.origin) ? String(window.location.origin) : '';
+  const origin = /^https?:\/\//i.test(rawOrigin)
+    ? `&origin=${encodeURIComponent(rawOrigin)}`
     : '';
   return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
 }
@@ -3424,7 +3425,7 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.19',
+  version: '2.3.20',
   headline: "What's New in ClearTube TV",
   added: [
     'Real vertical YouTube Shorts viewer on TV — press Up/Down arrows on the Short (or the ▲/▼ buttons) to scroll through Shorts effortlessly',
@@ -3449,6 +3450,7 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Fixed invalid non-HTTPS origin parameter in YouTube embed URLs',
     'Fixed accent colors — tinted button fills, hero banners, active nav items, and glows now match the selected colorway instead of staying red',
     'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
     'Music playback fixed — automatic ad-free YouTube audio bridge fallback whenever direct audio streams are blocked',

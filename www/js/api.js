@@ -478,8 +478,10 @@ async function probeMidStreamOk(url, contentLength = 0) {
 }
 
 export function buildJsApiEmbedUrl(videoId, startSec = 0, showSubtitles = false) {
-  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
-    ? `&origin=${encodeURIComponent(window.location.origin)}`
+  const rawOrigin = (typeof window !== 'undefined' && window.location?.origin) ? String(window.location.origin) : '';
+  // Never pass capacitor:// or file:// as YouTube origin (causes Error 153 on iOS WKWebView)
+  const origin = /^https?:\/\//i.test(rawOrigin)
+    ? `&origin=${encodeURIComponent(rawOrigin)}`
     : '';
   const start = startSec > 2 ? `&start=${Math.floor(startSec)}` : '';
   const cc = showSubtitles ? '&cc_load_policy=1&cc_lang_pref=en' : '&cc_load_policy=0';
@@ -489,23 +491,34 @@ export function buildJsApiEmbedUrl(videoId, startSec = 0, showSubtitles = false)
 export async function ytGetStream(videoId) {
   // 1. Try YouTube InnerTube clients directly (keeps 100% custom ClearTube player overlay!)
   let fallbackDetails = null;
-  const clients = [
-    {
-      client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 35, hl: 'en', gl: 'US' },
-      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
-      useThirdParty: false
-    },
-    {
-      client: { clientName: 'IOS', clientVersion: '20.10.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82', hl: 'en', gl: 'US' },
-      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
-      useThirdParty: false
-    },
-    {
-      client: { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', hl: 'en', gl: 'US' },
-      ua: 'Mozilla/5.0',
-      useThirdParty: true
-    }
-  ];
+  const isIosEnv = typeof window !== 'undefined' && (
+    window.Capacitor?.getPlatform?.() === 'ios' ||
+    /iPhone|iPad|iPod/i.test(window.navigator?.userAgent || '')
+  );
+  const iosClient = {
+    client: { clientName: 'IOS', clientVersion: '20.10.4', deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82', hl: 'en', gl: 'US' },
+    ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    useThirdParty: false
+  };
+  const androidClient = {
+    client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 35, hl: 'en', gl: 'US' },
+    ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip',
+    useThirdParty: false
+  };
+  const vrClient = {
+    client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L', hl: 'en', gl: 'US' },
+    ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    useThirdParty: false
+  };
+  const embedClient = {
+    client: { clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER', clientVersion: '2.0', hl: 'en', gl: 'US' },
+    ua: 'Mozilla/5.0',
+    useThirdParty: true
+  };
+  // On iOS, prefer IOS client first so AVPlayer gets native HLS (.m3u8) with zero Error 153
+  const clients = isIosEnv
+    ? [iosClient, androidClient, vrClient, embedClient]
+    : [androidClient, iosClient, vrClient, embedClient];
   for (const cfg of clients) {
     try {
       const ctx = cfg.useThirdParty
