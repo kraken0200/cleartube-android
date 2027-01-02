@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.18',
-  localVersionCode: 46,
+  localVersion: '2.6.19',
+  localVersionCode: 47,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -618,16 +618,33 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
+const THEME_ACCENTS = { obsidian: '#ff4558', midnight: '#5b8cff', violet: '#a855f7', emerald: '#10b981', sunset: '#f97316', frost: '#e11d48' };
+function hexToRgbTuple(hex) {
+  const m = String(hex || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 function applyTheme() {
   const r = document.documentElement;
-  r.dataset.theme = store.theme || 'obsidian';
+  const theme = store.theme || 'obsidian';
+  r.dataset.theme = theme;
   r.dataset.eco = String(Boolean(store.ecoMode));
   r.dataset.corners = store.corners || 'rounded';
   r.dataset.density = store.density || 'balanced';
   r.dataset.cards = store.cards || 'standard';
   r.dataset.hero = store.showHero === false ? 'hide' : 'show';
-  if (store.accent) r.style.setProperty('--ct-accent', store.accent);
-  else r.style.removeProperty('--ct-accent');
+  const effAccent = (store.accent && /^#[0-9a-f]{6}$/i.test(store.accent))
+    ? store.accent
+    : (THEME_ACCENTS[theme] || '#ff4558');
+  r.style.setProperty('--ct-accent', effAccent);
+  const rgb = hexToRgbTuple(effAccent);
+  if (rgb) {
+    const [cr, cg, cb] = rgb;
+    r.style.setProperty('--ct-accent-soft', `rgba(${cr}, ${cg}, ${cb}, 0.18)`);
+    r.style.setProperty('--ct-accent-border', `rgba(${cr}, ${cg}, ${cb}, 0.34)`);
+    r.style.setProperty('--ct-accent-glow', `rgba(${cr}, ${cg}, ${cb}, 0.36)`);
+  }
 }
 
 function saveWatchProgress(videoId, curTime, dur) {
@@ -3730,7 +3747,7 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.18',
+  version: '2.6.19',
   headline: "What's New in ClearTube",
   added: [
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
@@ -3753,6 +3770,7 @@ const WHATS_NEW = {
     '2-tap Clear Watch History button in both Library and Settings'
   ],
   fixed: [
+    'Fixed accent colors — tinted button fills, gradients, glows, and active cards now match the selected colorway instead of staying red',
     'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
     'Music playback fixed — songs no longer show "Unavailable — skipping" thanks to an automatic ad-free YouTube audio bridge fallback',
     'Twitch VOD playback fixed on Android & iOS (native HLS bypasses CloudFront CORS + automatic hls.js & lower-quality fallback)',

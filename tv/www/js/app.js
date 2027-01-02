@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.17', localVersionCode: 46, latestVersion: '',
+  localVersion: '2.3.18', localVersionCode: 47, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -342,16 +342,33 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
 }
+const TV_THEME_ACCENTS = { obsidian: '#ff4558', amoled: '#ff3b52', midnight: '#5b8cff', catppuccin: '#cba6f7', nord: '#88c0d0', daylight: '#e11d48' };
+function hexToRgbTuple(hex) {
+  const m = String(hex || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 function applyTheme() {
   const r = document.documentElement;
-  r.dataset.theme = store.theme || 'obsidian';
+  const theme = store.theme || 'obsidian';
+  r.dataset.theme = theme;
   r.dataset.eco = String(Boolean(store.ecoMode));
   r.dataset.corners = store.corners || 'rounded';
   r.dataset.density = store.density || 'balanced';
   r.dataset.cards = store.cards || 'standard';
   r.dataset.hero = store.showHero === false ? 'hide' : 'show';
-  if (store.accent) r.style.setProperty('--ct-accent', store.accent);
-  else r.style.removeProperty('--ct-accent');
+  const effAccent = (store.accent && /^#[0-9a-f]{6}$/i.test(store.accent))
+    ? store.accent
+    : (TV_THEME_ACCENTS[theme] || '#ff4558');
+  r.style.setProperty('--ct-accent', effAccent);
+  const rgb = hexToRgbTuple(effAccent);
+  if (rgb) {
+    const [cr, cg, cb] = rgb;
+    r.style.setProperty('--ct-accent-soft', `rgba(${cr}, ${cg}, ${cb}, 0.18)`);
+    r.style.setProperty('--ct-accent-border', `rgba(${cr}, ${cg}, ${cb}, 0.34)`);
+    r.style.setProperty('--ct-accent-glow', `rgba(${cr}, ${cg}, ${cb}, 0.36)`);
+  }
 }
 function musicThumbUrl(track, big = false) {
   if (!track) return './icon.svg';
@@ -3213,7 +3230,7 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.17',
+  version: '2.3.18',
   headline: "What's New in ClearTube TV",
   added: [
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
@@ -3237,6 +3254,7 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Fixed accent colors — tinted button fills, hero banners, active nav items, and glows now match the selected colorway instead of staying red',
     'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
     'Music playback fixed — automatic ad-free YouTube audio bridge fallback whenever direct audio streams are blocked',
     'Clicking Email / Password boxes directly now opens the built-in TV keyboard (no logo jump!)',

@@ -5,8 +5,9 @@
 
 :root {
   --ct-accent: #ff4558;
-  --ct-accent-soft: color-mix(in srgb, var(--ct-accent) 16%, transparent);
-  --ct-accent-glow: color-mix(in srgb, var(--ct-accent) 34%, transparent);
+  --ct-accent-soft: rgba(255, 69, 88, 0.16);
+  --ct-accent-border: rgba(255, 69, 88, 0.32);
+  --ct-accent-glow: rgba(255, 69, 88, 0.34);
   --tw-accent: #9147ff;
   --tw-accent-soft: rgba(145, 71, 255, 0.18);
   --ct-radius: 12px;
@@ -110,7 +111,7 @@ html, body {
   font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
   padding: 2px 7px; border-radius: 99px;
   background: var(--ct-accent-soft); color: var(--ct-accent);
-  border: 1px solid color-mix(in srgb, var(--ct-accent) 30%, transparent);
+  border: 1px solid var(--ct-accent-border);
 }
 
 .nav-arrows { display: inline-flex; align-items: center; gap: 4px; }
@@ -173,7 +174,7 @@ html, body {
 .nav-icon svg { width: 20px; height: 20px; }
 .nav-item.active {
   background: var(--ct-accent-soft); color: var(--ct-text);
-  border-color: color-mix(in srgb, var(--ct-accent) 26%, transparent);
+  border-color: var(--ct-accent-border);
 }
 .nav-item.active .nav-icon svg { color: var(--ct-accent); }
 .nav-item.nav-twitch.active {
@@ -197,7 +198,7 @@ html, body {
 .ambient-glow {
   position: absolute; inset: 0 0 auto auto; width: 62%; height: 48%;
   pointer-events: none; z-index: 0;
-  background: radial-gradient(circle at 80% 15%, color-mix(in srgb, var(--ct-accent) 16%, transparent), transparent 64%);
+  background: radial-gradient(circle at 80% 15%, var(--ct-accent-soft), transparent 64%);
 }
 .stage-scroll {
   position: relative; z-index: 1; height: 100%;
@@ -213,8 +214,8 @@ html, body {
 .hero-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 18px;
   padding: 20px 24px; border-radius: var(--ct-radius-lg);
-  background: linear-gradient(125deg, color-mix(in srgb, var(--ct-accent) 15%, var(--ct-surface)), var(--ct-surface));
-  border: 1px solid color-mix(in srgb, var(--ct-accent) 26%, var(--ct-border));
+  background: linear-gradient(125deg, var(--ct-accent-soft), var(--ct-surface));
+  border: 1px solid var(--ct-accent-border);
   margin-bottom: 18px;
 }
 .hero-banner.twitch {
@@ -284,7 +285,7 @@ html, body {
 .thumb-play-circle {
   width: 50px; height: 50px; border-radius: 99px;
   display: flex; align-items: center; justify-content: center;
-  background: color-mix(in srgb, var(--ct-accent) 92%, transparent);
+  background: var(--ct-accent);
   color: #fff; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
 }
 .video-card.tw-card:focus .thumb-play-circle, .video-card.tw-card.tv-focused .thumb-play-circle {
@@ -341,7 +342,7 @@ html, body {
 }
 .yt-mini-sub {
   padding: 3px 10px; border-radius: 99px;
-  border: 1px solid color-mix(in srgb, var(--ct-accent) 45%, transparent);
+  border: 1px solid var(--ct-accent-border);
   background: var(--ct-accent-soft); color: var(--ct-text);
   font-size: 0.72rem; font-weight: 700;
 }
@@ -356,7 +357,7 @@ html, body {
 }
 .tv-ch-banner {
   position: relative; height: 180px; overflow: hidden;
-  background: linear-gradient(125deg, color-mix(in srgb, var(--ct-accent) 20%, var(--ct-surface-2)), var(--ct-surface-2));
+  background: linear-gradient(125deg, var(--ct-accent-soft), var(--ct-surface-2));
 }
 .tv-ch-banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .tv-ch-banner::after {
@@ -410,8 +411,8 @@ html, body {
   margin: 12px 0 18px; display: flex; flex-direction: column; gap: 12px;
 }
 .tv-update-card.has-update {
-  border-color: color-mix(in srgb, var(--ct-accent) 50%, transparent);
-  background: linear-gradient(125deg, color-mix(in srgb, var(--ct-accent) 16%, var(--ct-surface)), var(--ct-surface));
+  border-color: var(--ct-accent-border);
+  background: linear-gradient(125deg, var(--ct-accent-soft), var(--ct-surface));
 }
 .tv-upd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .tv-upd-ver { font-size: 1.05rem; font-weight: 800; }

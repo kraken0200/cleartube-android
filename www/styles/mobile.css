@@ -12,6 +12,8 @@
   --ct-text-dim: #7c8194;
   --ct-accent: #ff4558;
   --ct-accent-soft: rgba(255, 69, 88, 0.16);
+  --ct-accent-border: rgba(255, 69, 88, 0.34);
+  --ct-accent-glow: rgba(255, 69, 88, 0.34);
   --tw-accent: #9147ff;
   --tw-soft: rgba(145, 71, 255, 0.18);
   --ct-ok: #22c55e;
@@ -281,7 +283,7 @@ html, body {
   padding: 14px 16px;
   border-radius: var(--ct-radius);
   background: linear-gradient(125deg, var(--ct-accent-soft), var(--ct-surface));
-  border: 1px solid color-mix(in srgb, var(--ct-accent) 30%, var(--ct-border));
+  border: 1px solid var(--ct-accent-border);
   margin-bottom: 12px;
 }
 .m-hero.twitch {
@@ -1016,7 +1018,7 @@ html, body {
   gap: 10px;
 }
 .m-update-card.has-update {
-  border-color: color-mix(in srgb, var(--ct-accent) 48%, transparent);
+  border-color: var(--ct-accent-border);
   background: linear-gradient(135deg, var(--ct-accent-soft), var(--ct-surface));
 }
 .m-upd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

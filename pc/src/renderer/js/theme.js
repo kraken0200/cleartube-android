@@ -18,7 +18,19 @@ export function applyThemeSettings(settings, engineInfo = null) {
   root.dataset.dislikes = String(Boolean(settings.dislikesEnabled));
   root.dataset.perf = settings.perfMode || 'balanced';
 
-  root.style.setProperty('--ct-accent', settings.accent);
+  const themeObj = THEMES.find((t) => t.id === settings.theme);
+  const effAccent = (settings.accent && /^#[0-9a-f]{6}$/i.test(settings.accent))
+    ? settings.accent
+    : (themeObj?.accent || '#ff4558');
+  root.style.setProperty('--ct-accent', effAccent);
+  const hexMatch = effAccent.match(/^#([0-9a-f]{6})$/i);
+  if (hexMatch) {
+    const n = parseInt(hexMatch[1], 16);
+    const cr = (n >> 16) & 255, cg = (n >> 8) & 255, cb = n & 255;
+    root.style.setProperty('--ct-accent-soft', `rgba(${cr}, ${cg}, ${cb}, 0.18)`);
+    root.style.setProperty('--ct-accent-glow', `rgba(${cr}, ${cg}, ${cb}, 0.36)`);
+    root.style.setProperty('--ct-accent-hover', `rgb(${Math.min(255, cr + 22)}, ${Math.min(255, cg + 22)}, ${Math.min(255, cb + 22)})`);
+  }
   root.style.setProperty('--ct-radius', `${settings.radius}px`);
   root.style.setProperty('--ct-font-scale', String((settings.fontScale || 100) / 100));
 
