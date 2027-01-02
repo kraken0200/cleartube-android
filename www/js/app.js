@@ -277,8 +277,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.11',
-  localVersionCode: 39,
+  localVersion: '2.6.12',
+  localVersionCode: 40,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -1337,9 +1337,29 @@ function bindTwCards(root) {
   }));
 }
 
+function fmtAgo(iso) {
+  const ms = iso ? Date.parse(iso) : 0;
+  if (!ms) return '';
+  const diff = Math.max(0, Date.now() - ms);
+  const min = Math.floor(diff / 60000);
+  if (min < 2) return 'Just now';
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const d = Math.floor(hr / 24);
+  if (d === 1) return 'Yesterday';
+  if (d < 14) return `${d}d ago`;
+  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
 function renderTwitch() {
   const pane = document.getElementById('pane-twitch');
   const isFollowing = state.twTab === 'following';
+  const sortedFollows = [...store.twitchFollows].sort((a, b) => (state.twFollowStatuses[b.login.toLowerCase()]?.isLive ? 1 : 0) - (state.twFollowStatuses[a.login.toLowerCase()]?.isLive ? 1 : 0));
+  const liveFollows = sortedFollows.filter((f) => state.twFollowStatuses[f.login.toLowerCase()]?.isLive);
+  const allVods = sortedFollows
+    .flatMap((f) => state.twFollowStatuses[f.login.toLowerCase()]?.vods || [])
+    .sort((a, b) => (b.publishedMs || 0) - (a.publishedMs || 0));
   pane.innerHTML = `
     <div class="m-hero twitch">
       <div class="m-hero-eyebrow">ClearTube Twitch · Built-In Ad Blocker</div>
@@ -1355,19 +1375,35 @@ function renderTwitch() {
         <input type="text" id="tw-add-follow-input" placeholder="Follow Twitch username (e.g. shroud)...">
         <button type="submit" class="m-pill-btn tw" style="height:28px">+ Follow</button>
       </form>
-      ${store.twitchFollows.length ? [...store.twitchFollows]
-        .sort((a, b) => (state.twFollowStatuses[b.login.toLowerCase()]?.isLive ? 1 : 0) - (state.twFollowStatuses[a.login.toLowerCase()]?.isLive ? 1 : 0))
-        .map((f) => {
-        const st = state.twFollowStatuses[f.login.toLowerCase()];
-        const isLive = Boolean(st?.isLive);
-        return `
-        <div class="m-track-row" ${isLive ? `data-tw-play="${esc(f.login)}"` : `data-tw-prof="${esc(f.login)}"`} style="${isLive ? 'border-color:rgba(235,4,0,0.32)' : ''}">
-          ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
-          <div style="flex:1;min-width:0"><div class="m-track-title">${esc(f.displayName)} ${isLive ? '<span class="m-ed-badge" style="background:rgba(235,4,0,0.2);color:#ff6b6b">● LIVE</span>' : ''}</div><div class="m-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText} · Tap to watch`) : `@${esc(f.login)} · Offline`}</div></div>
-          ${isLive ? `<button type="button" class="m-pill-btn" data-tw-prof="${esc(f.login)}" style="height:28px">Profile</button>` : ''}
-          <button type="button" class="m-pill-btn" data-tw-unfollow="${esc(f.login)}">×</button>
-        </div>`;
-      }).join('') : `<div class="m-card-meta">Tap + Follow on any Twitch stream or enter a username above.</div>`}
+      ${sortedFollows.length ? `
+        <div class="m-sub-strip" style="margin-bottom:12px">${sortedFollows.map((f) => {
+          const st = state.twFollowStatuses[f.login.toLowerCase()];
+          const isLive = Boolean(st?.isLive);
+          const av = st?.avatar || f.avatar;
+          return `<button type="button" class="m-sub-avatar-btn" ${isLive ? `data-tw-play="${esc(f.login)}"` : `data-tw-prof="${esc(f.login)}"`} title="${esc(f.displayName)}">
+            <span class="m-sub-ring" style="${isLive ? 'border:2.5px solid #eb0400;box-shadow:0 0 0 2px rgba(235,4,0,0.28)' : 'border:2px solid rgba(145,71,255,0.45)'}">${esc((f.displayName || f.login).charAt(0).toUpperCase())}${av ? `<img src="${esc(av)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async">` : ''}${isLive ? `<span style="position:absolute;bottom:-2px;left:50%;transform:translateX(-50%);background:#eb0400;color:#fff;font-size:0.52rem;font-weight:800;padding:1px 5px;border-radius:999px;line-height:1.2">LIVE</span>` : ''}</span>
+            <span class="m-sub-name">${esc(f.displayName)}</span>
+          </button>`;
+        }).join('')}</div>
+        <div class="m-sec-head" style="margin-top:0"><span>Live Now (${liveFollows.length})</span><button type="button" class="m-pill-btn" id="m-tw-refresh-fol" style="height:26px">Refresh</button></div>
+        ${liveFollows.length ? `<div class="m-grid" style="margin-bottom:14px">${liveFollows.map((f) => {
+          const st = state.twFollowStatuses[f.login.toLowerCase()];
+          return `<article class="m-card" data-tw-play="${esc(f.login)}">
+            <div class="m-thumb"><img src="${esc(st.thumbnail || st.avatar || f.avatar)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><span class="m-badge live">LIVE</span><span class="m-badge" style="left:8px;right:auto;background:rgba(0,0,0,0.72)">${esc(st.viewersText)}</span></div>
+            <div class="m-card-info">${avHtml(st.avatar || f.avatar, f.displayName, true)}<div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(st.title || `${f.displayName} Live`)}</h3><div class="m-card-meta">${esc(f.displayName)}${st.game ? ` · ${esc(st.game)}` : ''}</div></div><button type="button" class="m-pill-btn" data-tw-prof="${esc(f.login)}" style="height:26px">Profile</button></div>
+          </article>`;
+        }).join('')}</div>` : `<div class="m-card-meta" style="margin-bottom:14px">No followed streamers are live right now.</div>`}
+        <div class="m-sec-head"><span>Recent Past Streams (${allVods.length})</span></div>
+        ${allVods.length ? `<div class="m-grid">${allVods.map((v) => {
+          const vp = store.watchProgress?.[`twvod:${v.id}`];
+          const vpct = vp?.duration > 0 ? Math.min(100, Math.round((vp.time / vp.duration) * 100)) : 0;
+          const vres = getSavedResumeTime(`twvod:${v.id}`);
+          return `<article class="m-card" data-tw-vod="${esc(v.id)}" data-tw-vl="${esc(v.login)}" data-tw-vdn="${esc(v.displayName)}" data-tw-vav="${esc(v.avatar)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}">
+            <div class="m-thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><span class="m-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.9)">${vres ? `Resume ${fmtTime(vres)}` : 'VOD'}</span>${v.duration ? `<span class="m-badge">${esc(v.duration)}</span>` : ''}${vpct > 0 ? `<div class="m-prog-track"><div class="m-prog-fill" style="width:${vpct}%"></div></div>` : ''}</div>
+            <div class="m-card-info">${avHtml(v.avatar, v.displayName, true)}<div style="min-width:0;flex:1"><h3 class="m-card-title">${esc(v.title)}</h3><div class="m-card-meta">${esc(v.displayName)}${v.publishedAt ? ` · ${esc(fmtAgo(v.publishedAt))}` : ''}${v.views ? ` · ${esc(v.views)}` : ''}</div></div></div>
+          </article>`;
+        }).join('')}</div>` : `<div class="m-card-meta">Loading recent past streams...</div>`}
+      ` : `<div class="m-card-meta">Tap + Follow on any Twitch stream or enter a username above.</div>`}
     ` : `
       <form class="m-search-form" id="tw-form" style="margin-bottom:10px;height:38px">
         <input type="search" id="tw-input" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
@@ -1393,6 +1429,23 @@ function renderTwitch() {
       if (state.tab === 'twitch' && state.twTab === 'following') renderTwitch();
     }
   });
+  pane.querySelector('#m-tw-refresh-fol')?.addEventListener('click', async () => {
+    if (!store.twitchFollows.length) return;
+    toast('Refreshing followed channels...');
+    state.twFollowStatuses = await twitchCheckFollowedLive(store.twitchFollows.map((f) => f.login));
+    if (state.tab === 'twitch' && state.twTab === 'following') renderTwitch();
+  });
+  pane.querySelectorAll('[data-tw-vod]').forEach((el) => el.addEventListener('click', () => {
+    openTwitchVod(el.dataset.twVod, {
+      login: el.dataset.twVl,
+      displayName: el.dataset.twVdn,
+      avatar: el.dataset.twVav,
+      title: el.dataset.twVt,
+      thumbnail: el.dataset.twVth,
+      durationSec: Number(el.dataset.twVd) || 0,
+      views: el.dataset.twVv
+    });
+  }));
   pane.querySelector('#tw-add-follow-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const raw = pane.querySelector('#tw-add-follow-input').value.trim();
@@ -3315,9 +3368,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.11',
+  version: '2.6.12',
   headline: "What's New in ClearTube",
   added: [
+    'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
     'Offline Video Downloads — tap Download on any video to save it and watch anytime in Library with zero internet',
     'Fixed Cloud Sync — playlists, songs, subs & history now merge safely across Tablet, Phone, iOS, TV & PC without overwriting',
     'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',

@@ -217,7 +217,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.10', localVersionCode: 39, latestVersion: '',
+  localVersion: '2.3.11', localVersionCode: 40, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -1126,9 +1126,29 @@ function twCardHtml(s) {
     </div>`;
 }
 
+function fmtAgo(iso) {
+  const ms = iso ? Date.parse(iso) : 0;
+  if (!ms) return '';
+  const diff = Math.max(0, Date.now() - ms);
+  const min = Math.floor(diff / 60000);
+  if (min < 2) return 'Just now';
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const d = Math.floor(hr / 24);
+  if (d === 1) return 'Yesterday';
+  if (d < 14) return `${d}d ago`;
+  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
 function renderTwitch() {
   const pane = document.getElementById('pane-twitch');
   const isFol = state.twTab === 'following';
+  const sortedFol = [...store.twitchFollows].sort((a, b) => (state.twFollowStatuses[b.login.toLowerCase()]?.isLive ? 1 : 0) - (state.twFollowStatuses[a.login.toLowerCase()]?.isLive ? 1 : 0));
+  const liveFol = sortedFol.filter((f) => state.twFollowStatuses[f.login.toLowerCase()]?.isLive);
+  const allVods = sortedFol
+    .flatMap((f) => state.twFollowStatuses[f.login.toLowerCase()]?.vods || [])
+    .sort((a, b) => (b.publishedMs || 0) - (a.publishedMs || 0));
   pane.innerHTML = `
     <section class="hero-banner twitch">
       <div>
@@ -1146,20 +1166,39 @@ function renderTwitch() {
       <form class="tv-search-row" id="twt-add-form">
         <input type="text" class="tv-input tv-focusable" id="twt-add-inp" placeholder="Follow any username (e.g. shroud)...">
         <button type="submit" class="chip tw tv-focusable" style="height:46px;padding:0 24px">+ Follow</button>
+        <button type="button" class="chip tv-focusable" id="twt-refresh-fol" style="height:46px;padding:0 18px">↻ Refresh</button>
       </form>
-      <div class="tv-track-list">${[...store.twitchFollows]
-        .sort((a, b) => (state.twFollowStatuses[b.login.toLowerCase()]?.isLive ? 1 : 0) - (state.twFollowStatuses[a.login.toLowerCase()]?.isLive ? 1 : 0))
-        .map((f) => {
-        const st = state.twFollowStatuses[f.login.toLowerCase()];
-        const isLive = Boolean(st?.isLive);
-        return `<div style="display:flex;gap:8px;align-items:center">
-          <button type="button" class="tv-track-row tv-focusable" ${isLive ? `data-tw-play="${esc(f.login)}"` : `data-tw-prof="${esc(f.login)}"`} style="flex:1${isLive ? ';border-color:rgba(235,4,0,0.38)' : ''}">
-            ${avHtml(st?.avatar || f.avatar, f.displayName, true)}
-            <div style="flex:1;min-width:0"><div class="tv-track-title">${esc(f.displayName)} ${isLive ? '<span style="color:#ff6b6b">● LIVE</span>' : ''}</div><div class="tv-track-sub">${isLive ? esc(`${st.game || 'Live'} · ${st.viewersText} · Press OK to watch`) : `@${esc(f.login)} · Offline`}</div></div>
-          </button>
-          ${isLive ? `<button type="button" class="chip tv-focusable" data-tw-prof="${esc(f.login)}">Profile</button>` : ''}
-        </div>`;
-      }).join('') || `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}</div>
+      ${sortedFol.length ? `
+        <div class="tv-sub-strip" style="margin-bottom:16px">${sortedFol.map((f) => {
+          const st = state.twFollowStatuses[f.login.toLowerCase()];
+          const isLive = Boolean(st?.isLive);
+          const av = st?.avatar || f.avatar;
+          return `<button type="button" class="tv-sub-avatar-btn tv-focusable" ${isLive ? `data-tw-play="${esc(f.login)}"` : `data-tw-prof="${esc(f.login)}"`} title="${esc(f.displayName)}">
+            <span class="tv-sub-ring" style="position:relative;${isLive ? 'border:3px solid #eb0400;box-shadow:0 0 0 3px rgba(235,4,0,0.28)' : 'border:2px solid rgba(145,71,255,0.5)'}">${esc((f.displayName || f.login).charAt(0).toUpperCase())}${av ? `<img src="${esc(av)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async">` : ''}${isLive ? `<span style="position:absolute;bottom:-3px;left:50%;transform:translateX(-50%);background:#eb0400;color:#fff;font-size:0.62rem;font-weight:800;padding:1px 6px;border-radius:999px;line-height:1.2">LIVE</span>` : ''}</span>
+            <span class="tv-sub-name">${esc(f.displayName)}</span>
+          </button>`;
+        }).join('')}</div>
+        <div class="tv-sec-title" style="margin-top:0">Live Now (${liveFol.length})</div>
+        ${liveFol.length ? `<div class="video-grid" style="margin-bottom:18px">${liveFol.map((f) => {
+          const st = state.twFollowStatuses[f.login.toLowerCase()];
+          return `<div style="display:flex;flex-direction:column;gap:4px">
+            <button type="button" class="video-card tw-card tv-focusable" data-tw-play="${esc(f.login)}">
+              <div class="thumb"><img src="${esc(st.thumbnail || st.avatar || f.avatar)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge live-pill">LIVE</span><span class="thumb-badge" style="left:8px;right:auto;background:rgba(0,0,0,0.72)">${esc(st.viewersText)}</span></div>
+              <div class="video-info">${avHtml(st.avatar || f.avatar, f.displayName, true)}<div style="min-width:0;flex:1"><h3 class="video-title">${esc(st.title || `${f.displayName} Live`)}</h3><div class="video-meta">${esc(f.displayName)}${st.game ? ` · ${esc(st.game)}` : ''}</div></div></div>
+            </button>
+          </div>`;
+        }).join('')}</div>` : `<div style="color:var(--ct-text-dim);margin-bottom:18px;font-size:0.9rem">No followed streamers are live right now.</div>`}
+        <div class="tv-sec-title">Recent Past Streams (${allVods.length})</div>
+        ${allVods.length ? `<div class="video-grid">${allVods.map((v) => {
+          const vp = store.watchProgress?.[`twvod:${v.id}`];
+          const vpct = vp?.duration > 0 ? Math.min(100, Math.round((vp.time / vp.duration) * 100)) : 0;
+          const vres = getSavedResumeTime(`twvod:${v.id}`);
+          return `<button type="button" class="video-card tw-card tv-focusable" data-tw-vod="${esc(v.id)}" data-tw-vl="${esc(v.login)}" data-tw-vdn="${esc(v.displayName)}" data-tw-vav="${esc(v.avatar)}" data-tw-vt="${esc(v.title)}" data-tw-vth="${esc(v.thumbnail)}" data-tw-vd="${esc(v.durationSec || 0)}" data-tw-vv="${esc(v.views)}">
+            <div class="thumb"><img src="${esc(v.thumbnail)}" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async"><div class="thumb-play-hover"><div class="thumb-play-circle">${ICONS.play}</div></div><span class="thumb-badge" style="left:8px;right:auto;background:rgba(145,71,255,0.9)">${vres ? `Resume ${fmtTime(vres)}` : 'VOD'}</span>${v.duration ? `<span class="thumb-badge">${esc(v.duration)}</span>` : ''}${vpct > 0 ? `<div class="tv-prog-track"><div class="tv-prog-fill" style="width:${vpct}%"></div></div>` : ''}</div>
+            <div class="video-info">${avHtml(v.avatar, v.displayName, true)}<div style="min-width:0;flex:1"><h3 class="video-title">${esc(v.title)}</h3><div class="video-meta">${esc(v.displayName)}${v.publishedAt ? ` · ${esc(fmtAgo(v.publishedAt))}` : ''}${v.views ? ` · ${esc(v.views)}` : ''}</div></div></div>
+          </button>`;
+        }).join('')}</div>` : `<div style="color:var(--ct-text-dim);font-size:0.9rem">Loading recent past streams...</div>`}
+      ` : `<div class="tv-loading">Follow any streamer on Browse Live or enter a username above.</div>`}
     ` : `
       <form class="tv-search-row" id="twt-search-form">
         <input type="search" inputmode="search" enterkeyhint="search" class="tv-input tv-focusable" id="twt-search-inp" placeholder="Search profiles, streamers or paste twitch.tv/..." value="${esc(state.twQuery)}">
@@ -1187,6 +1226,21 @@ function renderTwitch() {
       if (state.tab === 'twitch' && state.twTab === 'following') renderTwitch();
     }
   });
+  pane.querySelector('#twt-refresh-fol')?.addEventListener('click', async () => {
+    if (!store.twitchFollows.length) return;
+    toast('Refreshing followed channels...');
+    state.twFollowStatuses = await twitchCheckFollowedLive(store.twitchFollows.map((f) => f.login));
+    if (state.tab === 'twitch' && state.twTab === 'following') renderTwitch();
+  });
+  pane.querySelectorAll('[data-tw-vod]').forEach((b) => b.onclick = () => openTwitchVod(b.dataset.twVod, {
+    login: b.dataset.twVl,
+    displayName: b.dataset.twVdn,
+    avatar: b.dataset.twVav,
+    title: b.dataset.twVt,
+    thumbnail: b.dataset.twVth,
+    durationSec: Number(b.dataset.twVd) || 0,
+    views: b.dataset.twVv
+  }));
   pane.querySelector('#twt-add-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const login = (pane.querySelector('#twt-add-inp').value || '').trim().replace(/^.*twitch\.tv\//i, '').replace(/^@/, '').split(/[/?#]/)[0].toLowerCase();
@@ -2829,9 +2883,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.10',
+  version: '2.3.11',
   headline: "What's New in ClearTube TV",
   added: [
+    'Redesigned Twitch Following — big horizontal avatar row, Live Now section & Recent Past Streams auto-sorted newest first',
     'Fixed Cloud Sync — playlists, songs, subs & history now merge safely across Tablet, Phone, iOS, TV & PC without overwriting',
     'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',
     'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',

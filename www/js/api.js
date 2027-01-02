@@ -950,10 +950,10 @@ export async function twitchGetStream(loginRaw) {
 }
 
 export async function twitchCheckFollowedLive(logins = []) {
-  const clean = [...new Set((logins || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean))].slice(0, 35);
+  const clean = [...new Set((logins || []).map((l) => String(l || '').trim().toLowerCase()).filter(Boolean))].slice(0, 30);
   if (!clean.length) return {};
   try {
-    const fields = clean.map((l, i) => `u${i}: user(login: ${JSON.stringify(l)}) { login displayName profileImageURL(width: 70) stream { id title viewersCount game { displayName name } previewImageURL(width: 440, height: 248) } }`).join('\n');
+    const fields = clean.map((l, i) => `u${i}: user(login: ${JSON.stringify(l)}) { login displayName profileImageURL(width: 150) stream { id title viewersCount game { displayName name } previewImageURL(width: 440, height: 248) } videos(first: 6, type: ARCHIVE) { edges { node { id title lengthSeconds viewCount publishedAt previewThumbnailURL(width: 440, height: 248) } } } }`).join('\n');
     const data = await twitchGql(`query { ${fields} }`);
     const out = {};
     clean.forEach((l, i) => {
@@ -967,7 +967,20 @@ export async function twitchCheckFollowedLive(logins = []) {
         title: u.stream?.title || '',
         game: u.stream?.game?.displayName || u.stream?.game?.name || '',
         viewersText: u.stream ? `${fmtCount(u.stream.viewersCount)} watching` : 'Offline',
-        thumbnail: u.stream?.previewImageURL || ''
+        thumbnail: u.stream?.previewImageURL || '',
+        vods: (u.videos?.edges || []).map(({ node }) => ({
+          id: node.id,
+          login: u.login,
+          displayName: u.displayName || u.login,
+          avatar: u.profileImageURL || '',
+          title: node.title || 'Past Broadcast',
+          duration: node.lengthSeconds ? fmtTime(node.lengthSeconds) : '',
+          durationSec: Number(node.lengthSeconds) || 0,
+          views: node.viewCount != null ? `${fmtCount(node.viewCount)} views` : '',
+          publishedAt: node.publishedAt || '',
+          publishedMs: node.publishedAt ? Date.parse(node.publishedAt) || 0 : 0,
+          thumbnail: node.previewThumbnailURL || ''
+        }))
       };
     });
     return out;
