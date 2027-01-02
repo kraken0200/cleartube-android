@@ -12,7 +12,7 @@ import {
   getCloudConfig, setCloudConfig, isCloudConfigured, getCloudSession,
   cloudSignUp, cloudSignIn, cloudSignOut, cloudSyncNow, cloudPush
 } from './cloudSync.js';
-import { installSpatialNav, setFocus, focusFirst, getFocused } from './spatial-nav.js';
+import { installSpatialNav, setFocus, focusFirst, getFocused, restoreFocus } from './spatial-nav.js';
 
 const STORE_KEY = 'ct_tv_store_v1';
 const THEMES = [
@@ -1248,7 +1248,7 @@ function closeWatch() {
   destroyWatchMedia(); state.watchOpen = false;
   const ov = document.getElementById('tv-watch-overlay');
   ov.classList.remove('open'); ov.innerHTML = '';
-  if (lastFocused) setTimeout(() => setFocus(lastFocused, true), 50);
+  setTimeout(() => { if (!lastFocused || !setFocus(lastFocused, true)) restoreFocus(); }, 50);
 }
 function bumpHud(video) {
   const hud = document.getElementById('tv-hud'); if (!hud) return;

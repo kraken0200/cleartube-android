@@ -4,6 +4,81 @@
    ========================================================================== */
 
 let currentEl = null;
+let lastMeta = null;
+let recoverScheduled = false;
+
+const MATCH_DATA_ATTRS = [
+  'data-feat-sub', 'data-feat-ch', 'data-sub-ch', 'data-open-pl', 'data-mt',
+  'data-theme', 'data-accent', 'data-layout', 'data-cat', 'data-ch-tab',
+  'data-tw-play', 'data-tw-ch', 'data-yt-play', 'data-sq', 'data-tab', 'data-rm-pl'
+];
+
+function captureMeta(el) {
+  if (!el || !isVisible(el)) return;
+  let rect = null;
+  try {
+    const r = el.getBoundingClientRect();
+    rect = { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+  } catch {}
+  let dataAttr = '';
+  let dataVal = '';
+  for (const attr of MATCH_DATA_ATTRS) {
+    const v = el.getAttribute?.(attr);
+    if (v != null && v !== '') { dataAttr = attr; dataVal = v; break; }
+  }
+  const paneEl = el.closest?.('.view-pane');
+  lastMeta = {
+    id: el.id || '',
+    dataAttr,
+    dataVal,
+    cx: rect?.cx ?? 0,
+    cy: rect?.cy ?? 0,
+    hasRect: Boolean(rect),
+    paneId: paneEl?.id || '',
+    inSidebar: Boolean(el.closest?.('.sidebar'))
+  };
+}
+
+function findBestRecovery(list) {
+  if (!list || !list.length) return null;
+  const scope = getScopeRoot();
+  const inModal = scope !== document;
+  const activePane = !inModal ? document.querySelector('.view-pane.active') : null;
+  const paneList = activePane ? list.filter((el) => activePane.contains(el)) : [];
+  const pool = paneList.length && lastMeta && !lastMeta.inSidebar ? paneList : list;
+
+  if (lastMeta) {
+    if (lastMeta.id) {
+      const byId = list.find((el) => el.id === lastMeta.id);
+      if (byId) return byId;
+    }
+    if (lastMeta.dataAttr && lastMeta.dataVal) {
+      const byData = pool.find((el) => el.getAttribute?.(lastMeta.dataAttr) === lastMeta.dataVal)
+        || list.find((el) => el.getAttribute?.(lastMeta.dataAttr) === lastMeta.dataVal);
+      if (byData) return byData;
+    }
+    if (lastMeta.hasRect) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const el of pool) {
+        const r = el.getBoundingClientRect();
+        const dx = (r.left + r.width / 2) - lastMeta.cx;
+        const dy = (r.top + r.height / 2) - lastMeta.cy;
+        const d = dx * dx + dy * dy;
+        if (d < bestDist) { bestDist = d; best = el; }
+      }
+      if (best) return best;
+    }
+  }
+  if (paneList.length) return paneList[0];
+  return list[0];
+}
+
+export function restoreFocus() {
+  const list = getFocusables();
+  const target = findBestRecovery(list);
+  return target ? setFocus(target, false) : false;
+}
 
 function isVisible(el) {
   if (!el || el.disabled || el.offsetParent === null) return false;
@@ -50,6 +125,7 @@ export function setFocus(el, scroll = true) {
   }
   currentEl = el;
   el.classList.add('tv-focused');
+  captureMeta(el);
   // Never call native .focus() on text inputs during D-pad hover/navigation —
   // Android TV & Firestick WebView auto-open the IME keyboard on input focus.
   if (isTextInput(el)) {
@@ -83,7 +159,8 @@ export function moveFocus(dir) {
   if (!list.length) return false;
   const active = getFocused();
   if (!active || !list.includes(active)) {
-    return setFocus(list[0], true);
+    const recovered = findBestRecovery(list);
+    return recovered ? setFocus(recovered, true) : false;
   }
   const r = active.getBoundingClientRect();
   const cx = r.left + r.width / 2;
@@ -172,10 +249,33 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
   };
   const hideNativeKbd = hideNativeKbdGlobal;
 
+  // Keep D-pad highlight where you were if a button click or background refresh re-renders a pane
+  const scheduleRecover = () => {
+    if (recoverScheduled) return;
+    recoverScheduled = true;
+    requestAnimationFrame(() => {
+      recoverScheduled = false;
+      const ae = document.activeElement;
+      if (isTextInput(ae) && ae.dataset.kbdActive === '1') return;
+      if (currentEl && currentEl.isConnected && isVisible(currentEl)) return;
+      if (getScopeRoot() !== document) return;
+      restoreFocus();
+    });
+  };
+  const stage = document.getElementById('tv-stage');
+  if (stage && typeof MutationObserver !== 'undefined') {
+    const mo = new MutationObserver(() => {
+      if (currentEl && !currentEl.isConnected) scheduleRecover();
+    });
+    mo.observe(stage, { childList: true, subtree: true });
+  }
+
   // Only allow text inputs to open the keyboard on explicit user tap/click or OK/Enter
   document.addEventListener('pointerdown', (e) => {
     const t = e.target;
     if (isTextInput(t)) t.dataset.kbdActive = '1';
+    const f = t.closest?.('.tv-focusable');
+    if (f) captureMeta(f);
   }, true);
   document.addEventListener('focusin', (e) => {
     const t = e.target;
