@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.16', localVersionCode: 45, latestVersion: '',
+  localVersion: '2.3.17', localVersionCode: 46, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -1749,20 +1749,23 @@ async function openYtVideo(videoId, title = '', channel = '') {
       commentsLoading: Boolean(meta?.commentsToken)
     };
     state.watchQIdx = 0; renderWatch();
-    if (meta?.commentsToken) {
-      ytGetComments(meta.commentsToken).then((res) => {
-        if (state.watchItem?.videoId !== videoId) return;
-        const list = Array.isArray(res) ? res : (res?.comments || []);
-        state.watchItem.comments = list;
-        state.watchItem.commentsNextToken = Array.isArray(res) ? null : (res?.nextToken || null);
-        state.watchItem.commentsLoading = false;
-        updateTvCommentsDom(videoId);
-      });
-    }
-    if (realChId) {
-      ytGetChannel(realChId, 'videos').then((ch) => {
-        if (state.watchItem?.videoId !== videoId || !ch?.description) return;
-        state.watchItem.channelBio = ch.description;
+    // Delay comments & channel bio slightly so the first frames of video decode smoothly
+    setTimeout(() => {
+      if (state.watchItem?.videoId !== videoId) return;
+      if (meta?.commentsToken) {
+        ytGetComments(meta.commentsToken).then((res) => {
+          if (state.watchItem?.videoId !== videoId) return;
+          const list = Array.isArray(res) ? res : (res?.comments || []);
+          state.watchItem.comments = list;
+          state.watchItem.commentsNextToken = Array.isArray(res) ? null : (res?.nextToken || null);
+          state.watchItem.commentsLoading = false;
+          updateTvCommentsDom(videoId);
+        });
+      }
+      if (realChId) {
+        ytGetChannel(realChId, 'videos').then((ch) => {
+          if (state.watchItem?.videoId !== videoId || !ch?.description) return;
+          state.watchItem.channelBio = ch.description;
         const b = document.getElementById('tv-bio-wrap');
         if (b) { b.style.display = 'block'; b.innerHTML = `<h4>About ${esc(realChannel)}</h4>${esc(ch.description.slice(0, 420))}${ch.description.length > 420 ? '…' : ''}`; }
       }).catch(() => {});
@@ -2194,17 +2197,18 @@ function renderWatch() {
         ytCmd('unloadModule', ['cc']);
       }
     };
-    const sendListen = () => {
+    let gotInfoDelivery = false;
+    let subsClearedOnce = false;
+    const sendListen = (isRetry = false) => {
+      if (isRetry && gotInfoDelivery) return;
       try {
         iframe?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
-        if (s.resumeSec > 2) ytCmd('seekTo', [s.resumeSec, true]);
-        applySubs(store.showSubtitles === true);
       } catch {}
     };
     iframe?.addEventListener('load', () => {
-      sendListen();
-      setTimeout(sendListen, 600);
-      setTimeout(sendListen, 1500);
+      sendListen(false);
+      setTimeout(() => sendListen(true), 700);
+      setTimeout(() => sendListen(true), 1600);
     });
     if (jsApiMsgHandler) window.removeEventListener('message', jsApiMsgHandler);
     let jsapiResumed = !(s.resumeSec > 2);
@@ -2214,15 +2218,19 @@ function renderWatch() {
       try { msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data; } catch { return; }
       if (!msg || typeof msg !== 'object') return;
       if (msg.event === 'infoDelivery' && msg.info) {
+        gotInfoDelivery = true;
         if (Number.isFinite(msg.info.currentTime)) curTime = msg.info.currentTime;
         if (Number.isFinite(msg.info.duration) && msg.info.duration > 0) totalDur = msg.info.duration;
         if (typeof msg.info.playerState === 'number') {
           paused = msg.info.playerState === 2 || msg.info.playerState === 0 || msg.info.playerState === -1;
           updateMask(msg.info.playerState);
           if (msg.info.playerState === 1) {
-            if (store.showSubtitles !== true) applySubs(false);
+            if (!subsClearedOnce) {
+              subsClearedOnce = true;
+              if (store.showSubtitles !== true) applySubs(false);
+            }
             if (!jsapiResumed && s.resumeSec > 2) {
-              if (curTime < s.resumeSec - 3) ytCmd('seekTo', [s.resumeSec, true]);
+              if (curTime < s.resumeSec - 4) ytCmd('seekTo', [s.resumeSec, true]);
               jsapiResumed = true;
               toast(`Resumed at ${fmtTime(s.resumeSec)}`);
             }
@@ -2276,14 +2284,20 @@ function renderWatch() {
       syncAudio.style.display = 'none';
       ov.querySelector('.tv-player-area')?.appendChild(syncAudio);
       video.muted = true;
+      let lastAlignAt = 0;
+      let playStartedAt = 0;
       const alignAudio = (force = false) => {
         if (!syncAudio) return;
-        if (force || Math.abs(syncAudio.currentTime - video.currentTime) > 0.28) {
+        const now = Date.now();
+        if (!force && (now - playStartedAt < 900 || now - lastAlignAt < 1800)) return;
+        const threshold = force ? 0.25 : 0.4;
+        if (Math.abs(syncAudio.currentTime - video.currentTime) > threshold) {
+          lastAlignAt = now;
           try { syncAudio.currentTime = video.currentTime; } catch {}
         }
       };
-      video.addEventListener('play', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
-      video.addEventListener('playing', () => { alignAudio(true); syncAudio?.play().catch(() => {}); });
+      video.addEventListener('play', () => { playStartedAt = Date.now(); alignAudio(true); syncAudio?.play().catch(() => {}); });
+      video.addEventListener('playing', () => { if (Date.now() - playStartedAt > 1200) alignAudio(false); syncAudio?.play().catch(() => {}); });
       video.addEventListener('pause', () => syncAudio?.pause());
       video.addEventListener('waiting', () => syncAudio?.pause());
       video.addEventListener('ended', () => syncAudio?.pause());
@@ -2315,8 +2329,8 @@ function renderWatch() {
       hlsNetErrs = 0;
       hlsMediaErrs = 0;
       const cfg = store.ecoMode
-        ? { enableWorker: false, lowLatencyMode: false, maxBufferLength: 10, maxMaxBufferLength: 18, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
-        : { enableWorker: false, lowLatencyMode: false, maxBufferLength: 18, maxMaxBufferLength: 36, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
+        ? { enableWorker: false, lowLatencyMode: false, startFragPrefetch: true, maxBufferHole: 0.5, abrEwmaDefaultEstimate: 800000, maxBufferLength: 12, maxMaxBufferLength: 20, backBufferLength: 60, maxBufferSize: 16 * 1000 * 1000, capLevelToPlayerSize: true }
+        : { enableWorker: true, lowLatencyMode: false, startFragPrefetch: true, maxBufferHole: 0.5, abrEwmaDefaultEstimate: 2500000, maxBufferLength: 20, maxMaxBufferLength: 40, backBufferLength: 300, maxBufferSize: 35 * 1000 * 1000, capLevelToPlayerSize: true };
       if (isTw && !s.isVod && window.Hls.DefaultConfig?.loader) {
         const BaseLoader = window.Hls.DefaultConfig.loader;
         cfg.loader = class AdStripLoader extends BaseLoader {
@@ -2369,16 +2383,18 @@ function renderWatch() {
     });
     const progKey = getProgressKey(s, state.watchSource);
     let directResumed = !(progKey && s.resumeSec > 2);
+    let resumeSeekSent = false;
     let resumeToastShown = false;
     if (progKey && s.resumeSec > 2) {
       const applyResume = () => {
-        if (video.currentTime < s.resumeSec - 2) {
+        if (!resumeSeekSent && video.currentTime < s.resumeSec - 2) {
+          resumeSeekSent = true;
           try {
             video.currentTime = s.resumeSec;
             if (!resumeToastShown) { resumeToastShown = true; toast(`Resumed at ${fmtTime(s.resumeSec)}`); }
           } catch {}
         }
-        if (video.currentTime >= s.resumeSec - 2) directResumed = true;
+        if (resumeSeekSent || video.currentTime >= s.resumeSec - 2) directResumed = true;
       };
       if (video.readyState >= 1) applyResume();
       video.addEventListener('loadedmetadata', applyResume);
@@ -3197,7 +3213,7 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.16',
+  version: '2.3.17',
   headline: "What's New in ClearTube TV",
   added: [
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
@@ -3221,6 +3237,7 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
     'Music playback fixed — automatic ad-free YouTube audio bridge fallback whenever direct audio streams are blocked',
     'Clicking Email / Password boxes directly now opens the built-in TV keyboard (no logo jump!)',
     'Pressing Search / Go / Enter on the keyboard submits search automatically (keeps Search button too)',
