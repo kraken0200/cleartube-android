@@ -634,8 +634,12 @@
 }
 
 .sidebar-footer {
+  position: sticky;
+  bottom: -10px;
+  z-index: 2;
   margin-top: auto;
-  padding-top: 10px;
+  padding: 10px 0 10px;
+  background: var(--ct-bg-elev);
   border-top: 1px solid var(--ct-border);
   display: flex;
   flex-direction: column;

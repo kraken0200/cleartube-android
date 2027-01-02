@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, CATEGORIES, CATEGORY_QUERIES, ROADMAP_PHASES, THEMES } from './defaults.js';
+import { DEFAULT_SETTINGS, CATEGORIES, CATEGORY_QUERIES, THEMES } from './defaults.js';
 import { icon } from './icons.js';
 import { applyThemeSettings } from './theme.js';
 import { renderDrawerTab, renderPopoverToggles } from './settingsUI.js';
@@ -569,8 +569,7 @@ const VIEW_LABELS = {
   library: 'Library',
   history: 'History',
   playlists: 'Playlists',
-  downloads: 'Downloads',
-  roadmap: 'Roadmap'
+  downloads: 'Downloads'
 };
 
 function getEntryLabel(entry) {
@@ -939,7 +938,7 @@ function renderHomePane() {
           <p class="hero-desc">${state.homePersonalized ? 'Your Home, Shorts, Live, and Music feeds adapt locally to what you watch and listen to — zero Google tracking, zero ads.' : 'Watch a few videos or import your YouTube account and ClearTube will personalize Home, Shorts, Live, and Music privately on your PC.'}</p>
         </div>
         <div class="hero-actions">
-          <button type="button" class="btn btn-primary" id="hero-open-studio">${icon('palette')}<span>Customize Studio</span></button>
+          <button type="button" class="btn btn-primary" id="hero-open-studio">${icon('settings')}<span>Settings</span></button>
           ${state.currentStream ? `<button type="button" class="btn" id="hero-resume-watch">${icon('playCircle')}<span>Now Playing</span></button>` : ''}
         </div>
       </section>
@@ -2215,31 +2214,11 @@ async function playVideo(videoIdOrUrl, titleHint = '', fromHistory = false) {
   }
 }
 
-function renderRoadmapPane() {
-  const pane = getPane('roadmap');
-  if (!pane) return;
-  pane.innerHTML = `
-    <div class="view-wrap">
-      <section class="hero-banner">
-        <div>
-          <div class="hero-eyebrow">ClearTube v2.8.0 · YouTube + Music + Twitch</div>
-          <h1 class="hero-title">Roadmap &amp; Features</h1>
-          <p class="hero-desc">Ad-free YouTube and YouTube Music in one customizable desktop app — infinite scroll on every page, lyrics, radio mixes, albums, artists, chapters, real comments, captions (CC), downloads &amp; zero ads.</p>
-        </div>
-        <button type="button" class="btn btn-primary" id="hero-open-home">${icon('home')}<span>Browse Videos</span></button>
-      </section>
-      <div class="roadmap-grid">${ROADMAP_PHASES.map((p) => `<article class="roadmap-card current"><span class="roadmap-num">${p.phase} · Completed ✓</span><h3>${escapeHtml(p.title)}</h3><ul>${p.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul></article>`).join('')}</div>
-    </div>
-  `;
-  pane.querySelector('#hero-open-home')?.addEventListener('click', () => goHome());
-}
-
 function renderPane(name) {
   if (name === 'home') return renderHomePane();
   if (name === 'watch') return renderWatchPane();
   if (name === 'channel') return renderChannelPane();
   if (name === 'shorts') return renderShortsPane();
-  if (name === 'roadmap') return renderRoadmapPane();
 
   const pane = getPane(name);
   if (!pane) return;
@@ -2580,7 +2559,7 @@ function getCommands() {
     { label: 'Toggle Captions (CC)', group: 'Playback', ic: 'captions', run: () => updateSettings({ captionsEnabled: !state.settings.captionsEnabled }, true) },
     { label: 'Toggle Floating Mini-Player', group: 'Window', ic: 'pip', run: () => window.clearTube.window.toggleMini() },
     { label: 'Keyboard Shortcuts (?)', group: 'Help', ic: 'sparkles', run: () => setShortcutsOpen(true) },
-    { label: 'Open Customization Studio', group: 'UI', ic: 'palette', run: () => setDrawerOpen(true, 'appearance') }
+    { label: 'Open Settings', group: 'UI', ic: 'settings', run: () => setDrawerOpen(true, 'appearance') }
   ];
   for (const t of THEMES) cmds.push({ label: `Switch Theme → ${t.name}`, group: 'Theme', ic: 'palette', run: () => { updateSettings({ theme: t.id }, true); toast(`Theme: ${t.name}`); } });
   return cmds;
@@ -2636,8 +2615,8 @@ function hydrateStaticIcons() {
   const map = {
     'btn-sidebar-toggle': 'menu', 'btn-nav-back': 'back', 'btn-nav-forward': 'forward', 'btn-nav-home': 'home', 'btn-nav-reload': 'reload',
     'omnibox-icon': 'search', 'shield-icon': 'shield', 'btn-mini-toggle': 'pip', 'btn-zen-toggle': 'maximize',
-    'btn-customize': 'palette', 'win-min': 'winMin', 'win-max': 'winMax', 'win-close': 'close',
-    'zen-exit-icon': 'minimize', 'fs-exit-icon': 'minimize', 'mini-expand-icon': 'maximize', 'btn-mini-play': 'play', 'btn-mini-next': 'forward', 'btn-mini-mute': 'volume', 'drawer-title-icon': 'palette',
+    'btn-customize': 'settings', 'win-min': 'winMin', 'win-max': 'winMax', 'win-close': 'close',
+    'zen-exit-icon': 'minimize', 'fs-exit-icon': 'minimize', 'mini-expand-icon': 'maximize', 'btn-mini-play': 'play', 'btn-mini-next': 'forward', 'btn-mini-mute': 'volume', 'drawer-title-icon': 'settings',
     'btn-drawer-close': 'close', 'popover-shield-icon': 'shield', 'palette-search-icon': 'search',
     'import-modal-icon': 'upload', 'btn-import-close': 'close',
     'music-import-modal-icon': 'music', 'btn-music-import-close': 'close',
@@ -3030,7 +3009,7 @@ async function init() {
   renderSidebarTwitch();
 
   renderPane('home'); renderPane('watch'); renderPane('subscriptions');
-  renderPane('library'); renderPane('history'); renderPane('playlists'); renderPane('downloads'); renderPane('roadmap');
+  renderPane('library'); renderPane('history'); renderPane('playlists'); renderPane('downloads');
 
   const start = state.settings.startPage === 'subscriptions' || state.settings.startPage === 'library' ? state.settings.startPage : 'home';
   state.history = [makeHistoryEntry(start)];

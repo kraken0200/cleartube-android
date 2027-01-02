@@ -426,7 +426,7 @@ jobs:
             "tvVersion": "2.3.8",
             "tvVersionCode": 37,
             "iosVersion": "2.6.8",
-            "pcVersion": "2.8.2",
+            "pcVersion": "2.8.3",
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
             "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
             "firestickUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk",
@@ -454,9 +454,9 @@ jobs:
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk
             - **Apple iPhone / iPad IPA (`v2.6.8`, Unsigned — install via AltStore / SideStore / Sideloadly):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa
-            - **Windows PC Installer (`v2.8.2`):**
+            - **Windows PC Installer (`v2.8.3`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Setup.exe
-            - **Windows PC Portable (`v2.8.2`):**
+            - **Windows PC Portable (`v2.8.3`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Portable.exe
           files: |
             ClearTube-Android.apk
