@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.2.1', localVersionCode: 24, latestVersion: '',
+  localVersion: '2.2.2', localVersionCode: 25, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1136,6 +1136,7 @@ function destroyWatchMedia() {
     saveWatchProgress(state.watchItem.videoId, ctl.getTime(), ctl.getDuration() || state.watchItem.durationSec || 0);
   }
   state.playerCtl = null;
+  state.scrubPreview = null;
   const v = document.getElementById('tv-video');
   const sa = document.getElementById('tv-sync-audio');
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
@@ -1431,7 +1432,7 @@ function renderWatch() {
           </div>
         </div>
         ${s.mode !== 'embed' ? `<div class="player-controls">
-          <div class="scrub-track tv-focusable" id="tv-scrub-btn" tabindex="0" role="slider" aria-label="Seek timeline">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div></div>
+          <div class="scrub-track tv-focusable" id="tv-scrub-btn" tabindex="0" role="slider" aria-label="Seek timeline">${sbHtml}<div class="scrub-fill ${isTw ? 'tw' : ''}" id="tv-fill" style="width:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-knob" id="tv-knob" style="left:${s.isLive ? '100%' : '0%'}"></div><div class="scrub-tip" id="tv-scrub-tip">0:00</div></div>
           <div class="ctrl-row">
             <div class="ctrl-left">
               <button type="button" class="p-btn tv-focusable" id="tvw-play">${ICONS.pause}<span>Pause</span></button>
@@ -1563,7 +1564,7 @@ function renderWatch() {
   const syncDom = () => {
     const pb = document.getElementById('tvw-play');
     if (pb) pb.innerHTML = `${paused ? ICONS.play : ICONS.pause}<span>${paused ? 'Play' : 'Pause'}</span>`;
-    const fill = document.getElementById('tv-fill'), knob = document.getElementById('tv-knob');
+    const fill = document.getElementById('tv-fill'), knob = document.getElementById('tv-knob'), tip = document.getElementById('tv-scrub-tip');
     let pct = 100;
     if (s.isLive) {
       const vEl = document.getElementById('tv-video');
@@ -1584,8 +1585,14 @@ function renderWatch() {
         }
       }
     }
-    if (fill) fill.style.width = `${pct}%`;
-    if (knob) knob.style.left = `${pct}%`;
+    if (state.scrubPreview == null) {
+      if (fill) fill.style.width = `${pct}%`;
+      if (knob) knob.style.left = `${pct}%`;
+      if (tip) {
+        tip.style.left = `${Math.max(9, Math.min(91, pct))}%`;
+        tip.textContent = s.isLive ? 'LIVE · ← / → rewind' : `${fmtTime(curTime)} · ← / → slide, OK jump`;
+      }
+    }
   };
   const fakeVid = { get paused() { return paused; } };
 
@@ -2228,19 +2235,57 @@ function init() {
   };
   window.__ctOnBack = handleTvBack;
 
+  let scrubStreak = 0;
+  let lastScrubKeyAt = 0;
+  const clearScrubPreview = () => {
+    state.scrubPreview = null;
+    scrubStreak = 0;
+    document.getElementById('tv-scrub-btn')?.classList.remove('scrubbing');
+  };
   installSpatialNav({
     isWatchOpen: () => state.watchOpen,
     onWatchArrow: (key) => {
       const ctl = state.playerCtl; if (!ctl) return false;
       const focused = getFocused();
-      // D-pad Left/Right directly adjusts the seek slider bar when focused on it!
-      if (focused?.id === 'tv-scrub-btn' && (key === 'ArrowLeft' || key === 'ArrowRight')) {
-        const dur = ctl.getDuration() || 0;
-        const step = dur > 900 ? Math.max(15, Math.round(dur * 0.02)) : 15;
-        const delta = key === 'ArrowRight' ? step : -step;
-        ctl.seekBy(delta);
-        toast(`${fmtTime(ctl.getTime())} / ${fmtTime(dur || ctl.getTime())}`);
-        return true;
+      // Smooth D-pad slider scrubbing with hold/tap acceleration + OK to jump!
+      if (focused?.id === 'tv-scrub-btn') {
+        const dur = Math.max(1, ctl.getDuration() || state.watchItem?.durationSec || 1);
+        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+          const now = Date.now();
+          if (now - lastScrubKeyAt < 340) scrubStreak = Math.min(scrubStreak + 1, 20);
+          else scrubStreak = 0;
+          lastScrubKeyAt = now;
+          const pctStep = scrubStreak >= 10 ? 0.08 : scrubStreak >= 5 ? 0.05 : scrubStreak >= 2 ? 0.025 : 0.012;
+          const secStep = Math.max(10, Math.round(dur * pctStep));
+          const base = state.scrubPreview != null ? state.scrubPreview : ctl.getTime();
+          const target = Math.max(0, Math.min(dur, base + (key === 'ArrowRight' ? secStep : -secStep)));
+          state.scrubPreview = target;
+          const pct = Math.max(0, Math.min(100, (target / dur) * 100));
+          const bar = document.getElementById('tv-scrub-btn');
+          const fill = document.getElementById('tv-fill');
+          const knob = document.getElementById('tv-knob');
+          const tip = document.getElementById('tv-scrub-tip');
+          bar?.classList.add('scrubbing');
+          if (fill) fill.style.width = `${pct}%`;
+          if (knob) knob.style.left = `${pct}%`;
+          if (tip) {
+            tip.style.left = `${Math.max(9, Math.min(91, pct))}%`;
+            tip.textContent = `${fmtTime(target)} / ${fmtTime(dur)} (${Math.round(pct)}%) · OK to jump`;
+          }
+          bumpHud({ get paused() { return true; } });
+          return true;
+        }
+        if ((key === 'Enter' || key === ' ') && state.scrubPreview != null) {
+          const goTo = state.scrubPreview;
+          clearScrubPreview();
+          ctl.seekTo(goTo);
+          ctl.play();
+          toast(`Jumped to ${fmtTime(goTo)}`);
+          return true;
+        }
+        clearScrubPreview();
+        bumpHud({ get paused() { return ctl.isPaused(); } });
+        return false;
       }
       if (!state.hudVisible) {
         if (key === 'ArrowLeft') { ctl.seekBy(-10); toast('-10s'); return true; }

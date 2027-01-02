@@ -74,14 +74,18 @@ export function moveFocus(dir) {
     const ty = cr.top + cr.height / 2;
     const dx = tx - cx;
     const dy = ty - cy;
+    // Distance from active center to nearest point on candidate's perpendicular edge
+    // so full-width sliders/bars directly above buttons always win over distant buttons!
+    const perpX = cx < cr.left ? cr.left - cx : (cx > cr.right ? cx - cr.right : 0);
+    const perpY = cy < cr.top ? cr.top - cy : (cy > cr.bottom ? cy - cr.bottom : 0);
 
     let ok = false;
     let primary = 0;
     let secondary = 0;
-    if (dir === 'right') { ok = dx > 12; primary = dx; secondary = Math.abs(dy); }
-    else if (dir === 'left') { ok = dx < -12; primary = -dx; secondary = Math.abs(dy); }
-    else if (dir === 'down') { ok = dy > 12; primary = dy; secondary = Math.abs(dx); }
-    else if (dir === 'up') { ok = dy < -12; primary = -dy; secondary = Math.abs(dx); }
+    if (dir === 'right') { ok = dx > 12 && cr.right > r.right; primary = Math.max(0, cr.left - cx); secondary = perpY; }
+    else if (dir === 'left') { ok = dx < -12 && cr.left < r.left; primary = Math.max(0, cx - cr.right); secondary = perpY; }
+    else if (dir === 'down') { ok = dy > 12 && cr.bottom > r.bottom; primary = Math.max(0, cr.top - cy); secondary = perpX; }
+    else if (dir === 'up') { ok = dy < -12 && cr.top < r.top; primary = Math.max(0, cy - cr.bottom); secondary = perpX; }
     if (!ok) continue;
 
     // Heavily favor aligned items along the pressed direction (feels like native Android TV!)

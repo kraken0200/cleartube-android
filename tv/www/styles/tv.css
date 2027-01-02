@@ -794,13 +794,32 @@ html, body {
   outline: none;
   border-color: #fff;
   background: rgba(255, 255, 255, 0.36);
-  transform: scaleY(1.25);
+  height: 16px;
 }
 .scrub-track.tv-focused .scrub-knob, .scrub-track:focus .scrub-knob {
-  width: 20px; height: 20px;
+  width: 24px; height: 24px;
   background: #fff;
-  box-shadow: 0 0 14px var(--ct-accent);
+  box-shadow: 0 0 16px var(--ct-accent);
 }
+.scrub-tip {
+  position: absolute;
+  bottom: 26px;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: rgba(12, 13, 18, 0.94);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+.scrub-track.tv-focused .scrub-tip,
+.scrub-track.scrubbing .scrub-tip { opacity: 1; }
 /* Clean shield hiding YouTube's "More on YouTube" / "Click to view more" popups inside jsapi mode */
 .tv-jsapi-mask {
   position: absolute;
