@@ -440,8 +440,8 @@ jobs:
           {
             "androidVersion": "2.6.22",
             "androidVersionCode": 50,
-            "tvVersion": "2.3.20",
-            "tvVersionCode": 49,
+            "tvVersion": "2.3.21",
+            "tvVersionCode": 50,
             "iosVersion": "2.6.22",
             "pcVersion": "2.8.9",
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
@@ -465,9 +465,9 @@ jobs:
             ### Direct Download Links
             - **Android Phone / Tablet APK (`v2.6.22`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk
-            - **Google TV / Onn 4K APK (`v2.3.20`, Downloader app):**
+            - **Google TV / Onn 4K APK (`v2.3.21`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk
-            - **Amazon Firestick APK (`v2.3.20`, Downloader app):**
+            - **Amazon Firestick APK (`v2.3.21`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk
             - **Apple iPhone / iPad IPA (`v2.6.22`, Unsigned — install via AltStore / SideStore / Sideloadly):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa

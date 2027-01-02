@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.20', localVersionCode: 49, latestVersion: '',
+  localVersion: '2.3.21', localVersionCode: 50, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -1967,10 +1967,11 @@ async function openYtVideo(videoId, title = '', channel = '') {
         ytGetChannel(realChId, 'videos').then((ch) => {
           if (state.watchItem?.videoId !== videoId || !ch?.description) return;
           state.watchItem.channelBio = ch.description;
-        const b = document.getElementById('tv-bio-wrap');
-        if (b) { b.style.display = 'block'; b.innerHTML = `<h4>About ${esc(realChannel)}</h4>${esc(ch.description.slice(0, 420))}${ch.description.length > 420 ? '…' : ''}`; }
-      }).catch(() => {});
-    }
+          const b = document.getElementById('tv-bio-wrap');
+          if (b) { b.style.display = 'block'; b.innerHTML = `<h4>About ${esc(realChannel)}</h4>${esc(ch.description.slice(0, 420))}${ch.description.length > 420 ? '…' : ''}`; }
+        }).catch(() => {});
+      }
+    }, 850);
   } catch (e) { toast(e.message); closeWatch(); }
 }
 
@@ -3425,7 +3426,7 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.20',
+  version: '2.3.21',
   headline: "What's New in ClearTube TV",
   added: [
     'Real vertical YouTube Shorts viewer on TV — press Up/Down arrows on the Short (or the ▲/▼ buttons) to scroll through Shorts effortlessly',
@@ -3450,6 +3451,7 @@ const TV_WHATS_NEW = {
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
+    'Fixed Google TV startup crash so Home, tabs, Shorts, Music, Twitch & Settings all load and respond immediately',
     'Fixed invalid non-HTTPS origin parameter in YouTube embed URLs',
     'Fixed accent colors — tinted button fills, hero banners, active nav items, and glows now match the selected colorway instead of staying red',
     'Smoother video start — eliminated initial stutter caused by repeated startup seeks, main-thread HLS parsing, and background comment/channel loads',
