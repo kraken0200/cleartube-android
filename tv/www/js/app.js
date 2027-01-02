@@ -162,7 +162,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.2.4', localVersionCode: 27, latestVersion: '',
+  localVersion: '2.2.5', localVersionCode: 28, latestVersion: '',
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
 };
@@ -1996,7 +1996,7 @@ function renderLibrary() {
     <div class="tv-sec-title">Watch History (${store.history.length})</div>
     <div class="chips-row">
       <label class="tv-file-label tv-focusable" tabindex="0">Import History (.json)<input type="file" id="tvl-imp-hist" accept=".json"></label>
-      <button type="button" class="chip tv-focusable" id="tvl-clear-hist">Clear History</button>
+      <button type="button" class="chip tv-focusable" id="tvl-clear-hist">Clear Watch History</button>
     </div>
     ${store.history.length ? `<div class="tv-hist-grid">${store.history.slice(0, 30).map((v) => {
       const p = store.watchProgress?.[v.videoId];
@@ -2007,7 +2007,27 @@ function renderLibrary() {
   `;
   pane.querySelector('#tvl-open-subs')?.addEventListener('click', () => switchTab('subs', true));
   pane.querySelector('#tvl-open-set')?.addEventListener('click', () => switchTab('settings', true));
-  pane.querySelector('#tvl-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
+  pane.querySelector('#tvl-clear-hist')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.arm !== '1') {
+      btn.dataset.arm = '1';
+      btn.textContent = 'Press OK Again to Clear';
+      btn.style.background = '#dc2626'; btn.style.borderColor = '#dc2626'; btn.style.color = '#fff';
+      setTimeout(() => {
+        if (btn.dataset.arm === '1') {
+          btn.dataset.arm = '0';
+          btn.textContent = 'Clear Watch History';
+          btn.style.background = ''; btn.style.borderColor = ''; btn.style.color = '';
+        }
+      }, 4000);
+      return;
+    }
+    store.history = [];
+    store.watchProgress = {};
+    saveStore();
+    renderLibrary();
+    toast('Watch history & resume progress cleared!');
+  });
   pane.querySelector('#tvl-imp-hist')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const imported = parseTakeoutHistoryJson(await f.text());
@@ -2134,6 +2154,7 @@ function renderSettings() {
       <div class="chips-row" style="margin-bottom:0">
         <button type="button" class="chip primary tv-focusable" id="tvs-bak-now">Back Up Now</button>
         <label class="tv-file-label tv-focusable" tabindex="0">Restore Backup (.json)<input type="file" id="tvs-bak-restore" accept=".json"></label>
+        <button type="button" class="chip tv-focusable" id="tvs-clear-hist">Clear Watch History (${store.history.length})</button>
         <button type="button" class="chip tv-focusable" id="tvs-bak-del">Delete Saved Backup</button>
       </div>
     </div>
@@ -2190,6 +2211,21 @@ function renderSettings() {
       saveStore(); applyTheme(); renderSidebarSubs(); renderSidebarTwitch(); renderSettings();
       toast('Backup restored! Subs, history & playlists loaded.');
     } catch { toast('Invalid backup JSON file'); }
+  });
+  pane.querySelector('#tvs-clear-hist')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.arm !== '1') {
+      btn.dataset.arm = '1';
+      btn.textContent = 'Press OK Again to Clear';
+      btn.style.background = '#dc2626'; btn.style.borderColor = '#dc2626'; btn.style.color = '#fff';
+      setTimeout(() => { if (btn.dataset.arm === '1') { btn.dataset.arm = '0'; renderSettings(); } }, 4000);
+      return;
+    }
+    store.history = [];
+    store.watchProgress = {};
+    saveStore();
+    renderSettings();
+    toast('Watch history & resume progress cleared!');
   });
   pane.querySelector('#tvs-bak-del')?.addEventListener('click', () => deleteBackupNow(true));
   pane.querySelector('#tvs-reset-layout')?.addEventListener('click', () => {

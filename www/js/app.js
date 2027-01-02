@@ -219,8 +219,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.5.2',
-  localVersionCode: 26,
+  localVersion: '2.5.3',
+  localVersionCode: 27,
   latestVersion: '',
   updateChecking: false,
   updatePct: -1,
@@ -2386,7 +2386,7 @@ function renderLibrary() {
       <span>Watch History (${store.history.length})</span>
       <div style="display:flex;gap:6px">
         <label class="m-file-label" style="padding:5px 10px;font-size:0.74rem">Import .json<input type="file" id="lib-imp-hist" accept=".json"></label>
-        <button type="button" class="m-pill-btn" id="lib-clear-hist">Clear</button>
+        <button type="button" class="m-pill-btn" id="lib-clear-hist">Clear Watch History</button>
       </div>
     </div>
     ${store.history.length ? `<div class="m-hist-grid">${store.history.slice(0, 30).map((v) => {
@@ -2398,7 +2398,29 @@ function renderLibrary() {
   `;
   pane.querySelector('#lib-open-subs')?.addEventListener('click', () => switchTab('subs'));
   pane.querySelector('#lib-open-set')?.addEventListener('click', () => switchTab('settings'));
-  pane.querySelector('#lib-clear-hist')?.addEventListener('click', () => { store.history = []; saveStore(); renderLibrary(); toast('History cleared'); });
+  pane.querySelector('#lib-clear-hist')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.arm !== '1') {
+      btn.dataset.arm = '1';
+      btn.textContent = 'Confirm Clear?';
+      btn.style.background = '#dc2626';
+      btn.style.borderColor = '#dc2626';
+      btn.style.color = '#fff';
+      setTimeout(() => {
+        if (btn.dataset.arm === '1') {
+          btn.dataset.arm = '0';
+          btn.textContent = 'Clear Watch History';
+          btn.style.background = ''; btn.style.borderColor = ''; btn.style.color = '';
+        }
+      }, 4000);
+      return;
+    }
+    store.history = [];
+    store.watchProgress = {};
+    saveStore();
+    renderLibrary();
+    toast('Watch history & resume progress cleared!');
+  });
   pane.querySelector('#lib-imp-hist')?.addEventListener('change', async (e) => {
     const f = e.target.files?.[0]; if (!f) return;
     const imported = parseTakeoutHistoryJson(await f.text());
@@ -2529,6 +2551,7 @@ function renderSettings() {
       <div class="m-upd-actions">
         <button type="button" class="m-pill-btn primary" id="set-bak-now">Back Up Now</button>
         <label class="m-file-label" style="padding:6px 12px;font-size:0.76rem">Restore Backup (.json)<input type="file" id="set-bak-restore" accept=".json"></label>
+        <button type="button" class="m-pill-btn" id="set-clear-hist">Clear Watch History (${store.history.length})</button>
         <button type="button" class="m-pill-btn" id="set-bak-del">Delete Saved Backup</button>
       </div>
     </div>
@@ -2590,6 +2613,21 @@ function renderSettings() {
       saveStore(); applyTheme(); renderSettings();
       toast('Backup restored! Subs, history & playlists loaded.');
     } catch { toast('Invalid backup JSON file'); }
+  });
+  pane.querySelector('#set-clear-hist')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.arm !== '1') {
+      btn.dataset.arm = '1';
+      btn.textContent = 'Tap Again to Clear History';
+      btn.style.background = '#dc2626'; btn.style.borderColor = '#dc2626'; btn.style.color = '#fff';
+      setTimeout(() => { if (btn.dataset.arm === '1') { btn.dataset.arm = '0'; renderSettings(); } }, 4000);
+      return;
+    }
+    store.history = [];
+    store.watchProgress = {};
+    saveStore();
+    renderSettings();
+    toast('Watch history & resume progress cleared!');
   });
   pane.querySelector('#set-bak-del')?.addEventListener('click', () => deleteBackupNow(true));
   pane.querySelector('#set-reset-layout')?.addEventListener('click', () => {
