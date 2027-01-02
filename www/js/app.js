@@ -254,8 +254,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.2',
-  localVersionCode: 30,
+  localVersion: '2.6.3',
+  localVersionCode: 31,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -2888,15 +2888,16 @@ function init() {
 }
 
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
+const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.2',
+  version: '2.6.3',
   headline: "What's New in ClearTube",
   added: [
-    'ClearTube Account & Cloud Sync — sign up once and sync subs, Twitch follows, playlists, history, resume points & settings across Android, iOS & TV',
+    'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right when opening the app',
+    'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across Android, iOS & TV',
     'Floating Mini-Player — keep videos playing when going back to Home; swipe left, right, or down to close',
     'Continuous Play (Autoplay) — automatically plays the next video (toggleable in player & Settings)',
     'Twitch old streams (VODs) ad-free + profile search for offline creators',
-    'Smooth lightweight launch intro animation & What\'s New update screen',
     '2-tap Clear Watch History button in both Library and Settings'
   ],
   fixed: [
@@ -2907,9 +2908,79 @@ const WHATS_NEW = {
   ]
 };
 
+function showAuthPrompt(force = false) {
+  if (!isCloudConfigured() || getCloudSession()) return;
+  const ver = state.localVersion || WHATS_NEW.version;
+  if (!force && localStorage.getItem(GUEST_VER_KEY) === ver) return;
+  const modal = document.getElementById('m-whatsnew-modal');
+  if (!modal) return;
+  modal.innerHTML = `
+    <div class="m-modal" style="background:var(--ct-surface);border:1px solid var(--ct-border);padding:20px">
+      <div class="m-hero-eyebrow" style="margin-bottom:4px">ClearTube Account · Optional Cloud Sync</div>
+      <h2 style="margin:0 0 6px;font-size:1.2rem">Sign In or Create Account</h2>
+      <p style="margin:0 0 12px;font-size:0.82rem;line-height:1.4;color:var(--ct-text-muted)">Sync your subscriptions, Twitch follows, playlists, history &amp; settings across your Phone, Tablet, iPhone &amp; TV. You can always create an account later in <strong>Settings</strong>.</p>
+      <form id="m-ap-form" style="display:flex;flex-direction:column;gap:8px">
+        <input type="email" id="m-ap-email" placeholder="Email address" autocomplete="email" style="height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--ct-border);background:var(--ct-surface-2);color:var(--ct-text)">
+        <input type="password" id="m-ap-pass" placeholder="Password (6+ characters)" autocomplete="current-password" style="height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--ct-border);background:var(--ct-surface-2);color:var(--ct-text)">
+        <div id="m-ap-err" style="display:none;color:#fb7185;font-size:0.78rem"></div>
+        <button type="submit" class="m-pill-btn primary" id="m-ap-signin" style="width:100%;justify-content:center;height:38px;font-size:0.88rem">Sign In</button>
+        <button type="button" class="m-pill-btn" id="m-ap-signup" style="width:100%;justify-content:center;height:38px;font-size:0.86rem">Create Account</button>
+        <button type="button" class="m-pill-btn" id="m-ap-guest" style="width:100%;justify-content:center;height:34px;background:transparent;border-color:transparent;color:var(--ct-text-dim);font-size:0.82rem">Continue as Guest</button>
+      </form>
+    </div>`;
+  const close = (markGuest = false) => {
+    if (markGuest) localStorage.setItem(GUEST_VER_KEY, ver);
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+  };
+  const showErr = (msg) => {
+    const el = modal.querySelector('#m-ap-err');
+    if (el) { el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+  };
+  const setBusy = (b) => {
+    modal.querySelectorAll('button').forEach((x) => { x.disabled = b; });
+  };
+  modal.querySelector('#m-ap-form').onsubmit = async (e) => {
+    e.preventDefault();
+    showErr(''); setBusy(true);
+    try {
+      await cloudSignIn(modal.querySelector('#m-ap-email').value.trim(), modal.querySelector('#m-ap-pass').value);
+      localStorage.setItem(GUEST_VER_KEY, ver);
+      close(false);
+      toast('Signed in! Syncing your library...');
+      await runCloudSync(true);
+    } catch (err) { showErr(err.message); }
+    finally { setBusy(false); }
+  };
+  modal.querySelector('#m-ap-signup').onclick = async () => {
+    showErr(''); setBusy(true);
+    try {
+      const r = await cloudSignUp(modal.querySelector('#m-ap-email').value.trim(), modal.querySelector('#m-ap-pass').value);
+      if (r.needsConfirm) { showErr(r.message); }
+      else {
+        localStorage.setItem(GUEST_VER_KEY, ver);
+        close(false);
+        toast('Account created & signed in!');
+        await runCloudSync(true);
+      }
+    } catch (err) { showErr(err.message); }
+    finally { setBusy(false); }
+  };
+  modal.querySelector('#m-ap-guest').onclick = () => {
+    close(true);
+    toast('Continuing as Guest — sign in anytime in Settings!');
+  };
+  modal.onclick = (e) => { if (e.target === modal) close(true); };
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+}
+
 function showWhatsNew(force = false) {
   const ver = state.localVersion || WHATS_NEW.version;
-  if (!force && localStorage.getItem(SEEN_VER_KEY) === ver) return;
+  if (!force && localStorage.getItem(SEEN_VER_KEY) === ver) {
+    showAuthPrompt(false);
+    return;
+  }
   const modal = document.getElementById('m-whatsnew-modal');
   if (!modal) return;
   modal.innerHTML = `
@@ -2929,12 +3000,13 @@ function showWhatsNew(force = false) {
       <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:0.82rem;line-height:1.38;color:var(--ct-text-muted)">
         ${WHATS_NEW.fixed.map((x) => `<li>${esc(x)}</li>`).join('')}
       </ul>
-      <button type="button" class="m-pill-btn primary" id="m-wn-close" style="width:100%;justify-content:center;height:38px;margin-top:16px;font-size:0.88rem">Got It — Start Watching</button>
+      <button type="button" class="m-pill-btn primary" id="m-wn-close" style="width:100%;justify-content:center;height:38px;margin-top:16px;font-size:0.88rem">${!force && !getCloudSession() && isCloudConfigured() ? 'Next: Account Setup' : 'Got It — Start Watching'}</button>
     </div>`;
   const close = () => {
     localStorage.setItem(SEEN_VER_KEY, ver);
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
+    if (!force) setTimeout(() => showAuthPrompt(false), 120);
   };
   modal.querySelector('#m-wn-close').onclick = close;
   modal.onclick = (e) => { if (e.target === modal) close(); };

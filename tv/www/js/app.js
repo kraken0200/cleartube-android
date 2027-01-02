@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.2', localVersionCode: 31, latestVersion: '',
+  localVersion: '2.3.3', localVersionCode: 32, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: ''
@@ -479,41 +479,60 @@ function openTvKeyboard(targetInput, onSubmit, title = 'TV Keyboard') {
   try { window.Capacitor?.Plugins?.ClearTubeUpdater?.hideKeyboard?.(); } catch {}
   modal._prevFocus = getFocused();
   let text = String(targetInput?.value || '');
+  let shiftOn = false;
+  const isPw = targetInput?.type === 'password';
   const rows = [
     ['1','2','3','4','5','6','7','8','9','0'],
     ['q','w','e','r','t','y','u','i','o','p'],
     ['a','s','d','f','g','h','j','k','l','-'],
-    ['z','x','c','v','b','n','m','_','.','/']
+    ['z','x','c','v','b','n','m','_','.','/'],
+    ['@','!','#','$','%','&','*','+','?','=']
   ];
   modal.innerHTML = `
     <div class="tv-kbd-card">
       <div class="tv-kbd-head">
         <span>${esc(title)}</span>
-        <button type="button" class="chip tv-focusable" id="tvk-close" style="padding:4px 12px;font-size:0.8rem">Close</button>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="chip tv-focusable" id="tvk-shift" style="padding:4px 12px;font-size:0.8rem">⇧ abc</button>
+          <button type="button" class="chip tv-focusable" id="tvk-close" style="padding:4px 12px;font-size:0.8rem">Close</button>
+        </div>
       </div>
-      <div class="tv-kbd-preview"><span id="tvk-val">${esc(text)}</span><span class="tv-kbd-caret"></span></div>
-      ${rows.map((r) => `<div class="tv-kbd-row">${r.map((k) => `<button type="button" class="tv-kbd-key tv-focusable" data-tvk="${esc(k)}">${esc(k.toUpperCase())}</button>`).join('')}</div>`).join('')}
+      <div class="tv-kbd-preview"><span id="tvk-val">${esc(isPw ? '•'.repeat(text.length) : text)}</span><span class="tv-kbd-caret"></span></div>
+      ${rows.map((r) => `<div class="tv-kbd-row">${r.map((k) => `<button type="button" class="tv-kbd-key tv-focusable" data-tvk="${esc(k)}">${esc(k)}</button>`).join('')}</div>`).join('')}
       <div class="tv-kbd-actions">
         <button type="button" class="tv-kbd-key tv-focusable" data-tvk-act="space">SPACE</button>
         <button type="button" class="tv-kbd-key tv-focusable" data-tvk-act="back">⌫ Delete</button>
         <button type="button" class="tv-kbd-key tv-focusable" data-tvk-act="clear">Clear</button>
-        <button type="button" class="tv-kbd-key go tv-focusable" data-tvk-act="go">Search ↵</button>
+        <button type="button" class="tv-kbd-key go tv-focusable" data-tvk-act="go">${onSubmit ? 'Search ↵' : 'Done ↵'}</button>
       </div>
     </div>`;
   const paintVal = () => {
     const v = modal.querySelector('#tvk-val');
-    if (v) v.textContent = text;
+    if (v) v.textContent = isPw ? '•'.repeat(text.length) : text;
     if (targetInput) targetInput.value = text;
   };
+  const shiftBtn = modal.querySelector('#tvk-shift');
+  const paintKeys = () => {
+    modal.querySelectorAll('[data-tvk]').forEach((b) => {
+      const k = b.dataset.tvk;
+      b.textContent = /^[a-z]$/.test(k) ? (shiftOn ? k.toUpperCase() : k) : k;
+    });
+    if (shiftBtn) shiftBtn.textContent = shiftOn ? '⇧ ABC' : '⇧ abc';
+  };
+  if (shiftBtn) shiftBtn.onclick = () => { shiftOn = !shiftOn; paintKeys(); };
   modal.querySelector('#tvk-close').onclick = () => closeTvKeyboard(true);
-  modal.querySelectorAll('[data-tvk]').forEach((b) => b.onclick = () => { text += b.dataset.tvk; paintVal(); });
+  modal.querySelectorAll('[data-tvk]').forEach((b) => b.onclick = () => {
+    const k = b.dataset.tvk;
+    text += /^[a-z]$/.test(k) && shiftOn ? k.toUpperCase() : k;
+    paintVal();
+  });
   modal.querySelector('[data-tvk-act="space"]').onclick = () => { text += ' '; paintVal(); };
   modal.querySelector('[data-tvk-act="back"]').onclick = () => { text = text.slice(0, -1); paintVal(); };
   modal.querySelector('[data-tvk-act="clear"]').onclick = () => { text = ''; paintVal(); };
   modal.querySelector('[data-tvk-act="go"]').onclick = () => {
-    const finalVal = text.trim();
+    const finalVal = isPw ? text : text.trim();
     if (targetInput) targetInput.value = finalVal;
-    closeTvKeyboard(false);
+    closeTvKeyboard(!onSubmit);
     if (onSubmit) onSubmit(finalVal);
   };
   modal.classList.add('open');
@@ -2383,10 +2402,13 @@ function init() {
     const now = Date.now();
     if (now - lastBackAt < 180) return;
     lastBackAt = now;
-    const wn = document.getElementById('tv-whatsnew-modal');
-    if (wn && wn.classList.contains('open')) { wn.querySelector('#tv-wn-close')?.click(); return; }
     const kbd = document.getElementById('tv-kbd-modal');
     if (kbd && kbd.classList.contains('open')) { closeTvKeyboard(true); return; }
+    const wn = document.getElementById('tv-whatsnew-modal');
+    if (wn && wn.classList.contains('open')) {
+      (wn.querySelector('#tv-ap-guest') || wn.querySelector('#tv-wn-close'))?.click();
+      return;
+    }
     if (state.watchOpen) { closeWatch(); return; }
     if (state.tabStack.length) { switchTab(state.tabStack.pop(), true, false); return; }
     if (state.tab !== 'home') { switchTab('home', true); return; }
@@ -2510,15 +2532,16 @@ function init() {
 }
 
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
+const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.2',
+  version: '2.3.3',
   headline: "What's New in ClearTube TV",
   added: [
+    'First-launch Welcome screen — Sign In, Create Account, or Continue as Guest right on startup',
     'ClearTube Account & Cloud Sync — sync subs, Twitch follows, playlists, history, resume points & settings across TV, Phone & iOS',
     'Smooth D-pad timeline slider — press Up from Pause, hold Left/Right to glide to 50%, and press OK to jump',
     'Built-in D-pad Keys keyboard on YouTube, Music, Twitch & Account inputs',
     'Twitch old streams (VODs) ad-free + profile search for offline creators',
-    'Smooth launch intro animation & What\'s New update screen',
     '2-press Clear Watch History button in Library and Settings'
   ],
   fixed: [
@@ -2530,9 +2553,81 @@ const TV_WHATS_NEW = {
   ]
 };
 
+function showTvAuthPrompt(force = false) {
+  if (!isCloudConfigured() || getCloudSession()) return;
+  const ver = state.localVersion || TV_WHATS_NEW.version;
+  if (!force && localStorage.getItem(TV_GUEST_VER_KEY) === ver) return;
+  const modal = document.getElementById('tv-whatsnew-modal');
+  if (!modal) return;
+  const prev = getFocused();
+  modal.innerHTML = `
+    <div class="tv-modal" style="max-width:580px;background:var(--ct-surface);border:1.5px solid var(--ct-border-strong);padding:24px">
+      <div class="hero-eyebrow" style="margin-bottom:4px">ClearTube Account · Optional Cloud Sync</div>
+      <h2 style="margin:0 0 6px;font-size:1.45rem">Sign In or Create Account</h2>
+      <p style="margin:0 0 14px;font-size:0.88rem;line-height:1.4;color:var(--ct-text-muted)">Sync your subscriptions, Twitch follows, playlists, history &amp; settings across your TV, Phone &amp; iPhone. You can always create an account later in <strong>Settings</strong>.</p>
+      <form id="tv-ap-form" style="display:flex;flex-direction:column;gap:9px">
+        <div class="tv-search-row" style="margin:0"><input type="text" class="tv-input tv-focusable" id="tv-ap-email" placeholder="Email address"><button type="button" class="chip tv-focusable" id="tv-ap-email-kbd" style="height:46px">⌨ Keys</button></div>
+        <div class="tv-search-row" style="margin:0"><input type="password" class="tv-input tv-focusable" id="tv-ap-pass" placeholder="Password (6+ characters)"><button type="button" class="chip tv-focusable" id="tv-ap-pass-kbd" style="height:46px">⌨ Keys</button></div>
+        <div id="tv-ap-err" style="display:none;color:#fb7185;font-size:0.84rem"></div>
+        <div class="chips-row" style="margin:6px 0 0;justify-content:stretch">
+          <button type="submit" class="chip primary tv-focusable" id="tv-ap-signin" style="flex:1;justify-content:center;height:44px">Sign In</button>
+          <button type="button" class="chip tv-focusable" id="tv-ap-signup" style="flex:1;justify-content:center;height:44px">Create Account</button>
+        </div>
+        <button type="button" class="chip tv-focusable" id="tv-ap-guest" style="width:100%;justify-content:center;height:42px">Continue as Guest</button>
+      </form>
+    </div>`;
+  const close = (markGuest = false) => {
+    if (markGuest) localStorage.setItem(TV_GUEST_VER_KEY, ver);
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    modal.innerHTML = '';
+    if (prev) setTimeout(() => setFocus(prev, false), 40);
+  };
+  const showErr = (msg) => {
+    const el = modal.querySelector('#tv-ap-err');
+    if (el) { el.textContent = msg; el.style.display = msg ? 'block' : 'none'; }
+  };
+  modal.querySelector('#tv-ap-email-kbd').onclick = () => openTvKeyboard(modal.querySelector('#tv-ap-email'), null, 'Email Address');
+  modal.querySelector('#tv-ap-pass-kbd').onclick = () => openTvKeyboard(modal.querySelector('#tv-ap-pass'), null, 'Password');
+  modal.querySelector('#tv-ap-form').onsubmit = async (e) => {
+    e.preventDefault(); showErr('');
+    try {
+      await cloudSignIn(modal.querySelector('#tv-ap-email').value.trim(), modal.querySelector('#tv-ap-pass').value);
+      localStorage.setItem(TV_GUEST_VER_KEY, ver);
+      close(false);
+      toast('Signed in! Syncing your library...');
+      await runCloudSync(true);
+    } catch (err) { showErr(err.message); }
+  };
+  modal.querySelector('#tv-ap-signup').onclick = async () => {
+    showErr('');
+    try {
+      const r = await cloudSignUp(modal.querySelector('#tv-ap-email').value.trim(), modal.querySelector('#tv-ap-pass').value);
+      if (r.needsConfirm) { showErr(r.message); }
+      else {
+        localStorage.setItem(TV_GUEST_VER_KEY, ver);
+        close(false);
+        toast('Account created & signed in!');
+        await runCloudSync(true);
+      }
+    } catch (err) { showErr(err.message); }
+  };
+  const gBtn = modal.querySelector('#tv-ap-guest');
+  gBtn.onclick = () => {
+    close(true);
+    toast('Continuing as Guest — sign in anytime in Settings!');
+  };
+  modal.classList.add('open');
+  modal.setAttribute('aria-hidden', 'false');
+  setTimeout(() => setFocus(gBtn, false), 50);
+}
+
 function showTvWhatsNew(force = false) {
   const ver = state.localVersion || TV_WHATS_NEW.version;
-  if (!force && localStorage.getItem(TV_SEEN_VER_KEY) === ver) return;
+  if (!force && localStorage.getItem(TV_SEEN_VER_KEY) === ver) {
+    showTvAuthPrompt(false);
+    return;
+  }
   const modal = document.getElementById('tv-whatsnew-modal');
   if (!modal) return;
   const prev = getFocused();
@@ -2553,13 +2648,17 @@ function showTvWhatsNew(force = false) {
       <ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:0.9rem;line-height:1.38;color:var(--ct-text-muted)">
         ${TV_WHATS_NEW.fixed.map((x) => `<li>${esc(x)}</li>`).join('')}
       </ul>
-      <button type="button" class="chip primary tv-focusable" id="tv-wn-close" style="width:100%;justify-content:center;height:46px;margin-top:18px;font-size:1rem">Got It — Start Watching</button>
+      <button type="button" class="chip primary tv-focusable" id="tv-wn-close" style="width:100%;justify-content:center;height:46px;margin-top:18px;font-size:1rem">${!force && !getCloudSession() && isCloudConfigured() ? 'Next: Account Setup' : 'Got It — Start Watching'}</button>
     </div>`;
   const close = () => {
     localStorage.setItem(TV_SEEN_VER_KEY, ver);
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
     modal.innerHTML = '';
+    if (!force && !getCloudSession() && isCloudConfigured()) {
+      setTimeout(() => showTvAuthPrompt(false), 120);
+      return;
+    }
     if (prev) setTimeout(() => setFocus(prev, false), 40);
   };
   const btn = modal.querySelector('#tv-wn-close');
