@@ -284,7 +284,7 @@ function triggerImeSubmit(input, hideNativeKbd) {
   else form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
 }
 
-export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArrow }) {
+export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArrow, onShortsArrow }) {
   const showNativeKbd = () => {
     try { window.Capacitor?.Plugins?.ClearTubeUpdater?.showKeyboard?.(); } catch {}
   };
@@ -383,6 +383,13 @@ export function installSpatialNav({ onBack, onMediaKey, isWatchOpen, onWatchArro
 
     if (isWatchOpen?.() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ')) {
       if (onWatchArrow?.(e.key)) {
+        e.preventDefault();
+        return;
+      }
+    }
+
+    if (!isWatchOpen?.() && getScopeRoot() === document && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (onShortsArrow?.(e.key, currentEl)) {
         e.preventDefault();
         return;
       }

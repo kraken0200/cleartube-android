@@ -281,8 +281,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.19',
-  localVersionCode: 47,
+  localVersion: '2.6.20',
+  localVersionCode: 48,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -758,6 +758,9 @@ function updateBackBtn() {
 }
 
 function switchTab(tab, push = true) {
+  if (state.tab === 'shorts' && tab !== 'shorts') {
+    stopActiveShort();
+  }
   if (state.tab === 'watch' && tab !== 'watch' && state.watchItem) {
     minimizeWatch();
   }
@@ -773,10 +776,17 @@ function switchTab(tab, push = true) {
   state.tab = tab;
   document.querySelectorAll('.m-pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${tab}`));
   document.querySelectorAll('.m-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  document.getElementById('m-stage').scrollTop = 0;
+  const stage = document.getElementById('m-stage');
+  if (stage) {
+    stage.style.overflowY = tab === 'shorts' ? 'hidden' : 'auto';
+    stage.scrollTop = 0;
+  }
   updateBackBtn();
 
-  if (tab === 'shorts' && !state.shortsVideos.length) loadShorts();
+  if (tab === 'shorts') {
+    if (!state.shortsVideos.length) loadShorts();
+    else setTimeout(() => activateShortSlide(shortsActiveIdx), 60);
+  }
   if (tab === 'music' && !state.musicTracks.length) { renderMusic(); loadMusic('popular music hits', false); }
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
   if (tab === 'subs') {
@@ -1074,8 +1084,206 @@ async function searchHome(query) {
   finally { state.homeLoading = false; renderHome(); }
 }
 
-// ---------------- SHORTS ----------------
+// ---------------- SHORTS (VERTICAL SNAP-SCROLL FEED) ----------------
+let shortsActiveIdx = 0;
+let shortsMuted = false;
+let shortsPaused = false;
+let shortsObs = null;
+let shortsLoadingMore = false;
+let shortsActiveIframe = null;
+
+function buildShortEmbedUrl(videoId, muted = false) {
+  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
+    ? `&origin=${encodeURIComponent(window.location.origin)}`
+    : '';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
+}
+
+function sendShortCmd(func, args = []) {
+  try { shortsActiveIframe?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {}
+}
+
+function stopActiveShort() {
+  if (shortsObs) { shortsObs.disconnect(); shortsObs = null; }
+  if (shortsActiveIframe) {
+    try { shortsActiveIframe.src = 'about:blank'; } catch {}
+    shortsActiveIframe.remove();
+    shortsActiveIframe = null;
+  }
+  shortsPaused = false;
+}
+
+function shortSlideHtml(v, i, total) {
+  const saved = store.watchLater.some((w) => w.videoId === v.videoId);
+  return `
+    <div class="m-short-slide" data-short-slide="${i}">
+      <div class="m-short-frame">
+        <img class="m-short-poster" src="${esc(v.thumbnail || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`)}" data-vid="${esc(v.videoId)}" alt="" referrerpolicy="no-referrer" loading="${i < 3 ? 'eager' : 'lazy'}" decoding="async">
+        <div class="m-short-vignette"></div>
+        <div class="m-short-shield" data-short-tap="${i}"></div>
+        <div class="m-short-state-ic" data-short-ic="${i}">${M_ICONS.pause}</div>
+        <div class="m-short-meta">
+          <div class="m-short-title">${esc(v.title)}</div>
+          <div class="m-short-ch">
+            <span>${esc(v.channel || 'Shorts')}</span>
+            <span class="m-short-idx">${i + 1} / ${total}</span>
+          </div>
+        </div>
+        <div class="m-short-rail">
+          <div class="m-short-act-wrap">
+            <button type="button" class="m-short-act ${shortsMuted ? 'active' : ''}" data-short-mute aria-label="Mute/Unmute">${shortsMuted ? M_ICONS.mute : M_ICONS.vol}</button>
+            <div class="m-short-act-lbl">${shortsMuted ? 'Muted' : 'Sound'}</div>
+          </div>
+          <div class="m-short-act-wrap">
+            <button type="button" class="m-short-act ${saved ? 'active' : ''}" data-short-save="${i}" aria-label="Save">${M_ICONS.save}</button>
+            <div class="m-short-act-lbl">${saved ? 'Saved' : 'Save'}</div>
+          </div>
+          <div class="m-short-act-wrap">
+            <button type="button" class="m-short-act" data-short-open="${i}" aria-label="Full Player">${M_ICONS.fs}</button>
+            <div class="m-short-act-lbl">Full</div>
+          </div>
+          <div class="m-short-act-wrap">
+            <button type="button" class="m-short-act" data-short-shuf aria-label="Shuffle">${M_ICONS.shuffle}</button>
+            <div class="m-short-act-lbl">Shuffle</div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function bindShortSlide(slide, i) {
+  hideBrokenImgs(slide);
+  slide.querySelector('[data-short-tap]')?.addEventListener('click', () => {
+    if (i !== shortsActiveIdx || !shortsActiveIframe) { activateShortSlide(i); return; }
+    shortsPaused = !shortsPaused;
+    sendShortCmd(shortsPaused ? 'pauseVideo' : 'playVideo');
+    const ic = slide.querySelector('[data-short-ic]');
+    if (ic) {
+      ic.innerHTML = shortsPaused ? M_ICONS.pause : M_ICONS.play;
+      ic.classList.add('show');
+      clearTimeout(ic._t);
+      ic._t = setTimeout(() => ic.classList.remove('show'), shortsPaused ? 900 : 480);
+    }
+  });
+  slide.querySelector('[data-short-mute]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    shortsMuted = !shortsMuted;
+    sendShortCmd(shortsMuted ? 'mute' : 'unMute');
+    document.querySelectorAll('#pane-shorts [data-short-mute]').forEach((b) => {
+      b.classList.toggle('active', shortsMuted);
+      b.innerHTML = shortsMuted ? M_ICONS.mute : M_ICONS.vol;
+      const lbl = b.nextElementSibling;
+      if (lbl) lbl.textContent = shortsMuted ? 'Muted' : 'Sound';
+    });
+  });
+  slide.querySelector('[data-short-save]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const v = state.shortsVideos[i];
+    if (!v) return;
+    const idx = store.watchLater.findIndex((w) => w.videoId === v.videoId);
+    if (idx >= 0) store.watchLater.splice(idx, 1);
+    else store.watchLater.unshift({ videoId: v.videoId, title: v.title, channel: v.channel || 'Shorts', thumbnail: v.thumbnail });
+    saveStore();
+    const now = idx < 0;
+    e.currentTarget.classList.toggle('active', now);
+    const lbl = e.currentTarget.nextElementSibling;
+    if (lbl) lbl.textContent = now ? 'Saved' : 'Save';
+    toast(now ? 'Saved to Watch Later!' : 'Removed from Watch Later');
+  });
+  slide.querySelector('[data-short-open]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const v = state.shortsVideos[i];
+    if (v) openYtVideo(v.videoId, v.title, v.channel || 'Shorts');
+  });
+  slide.querySelector('[data-short-shuf]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    loadShorts(true);
+  });
+}
+
+function activateShortSlide(idx) {
+  if (state.tab !== 'shorts') return;
+  const v = state.shortsVideos[idx];
+  if (!v) return;
+  const feed = document.getElementById('m-shorts-feed');
+  const slide = feed?.querySelector(`[data-short-slide="${idx}"]`);
+  const frame = slide?.querySelector('.m-short-frame');
+  if (!frame) return;
+  if (shortsActiveIframe && shortsActiveIdx === idx && frame.contains(shortsActiveIframe)) return;
+
+  pauseAllMusic();
+  document.getElementById('m-mini-music').style.display = 'none';
+  if (shortsActiveIframe) {
+    try { shortsActiveIframe.src = 'about:blank'; } catch {}
+    shortsActiveIframe.remove();
+    shortsActiveIframe = null;
+  }
+  shortsActiveIdx = idx;
+  shortsPaused = false;
+
+  const iframe = document.createElement('iframe');
+  iframe.className = 'm-short-iframe';
+  iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  iframe.src = buildShortEmbedUrl(v.videoId, shortsMuted);
+  frame.appendChild(iframe);
+  shortsActiveIframe = iframe;
+
+  if (idx >= state.shortsVideos.length - 3) loadMoreShorts();
+}
+
+async function loadMoreShorts() {
+  if (shortsLoadingMore || state.tab !== 'shorts') return;
+  shortsLoadingMore = true;
+  try {
+    const pool = ['funny shorts', 'gaming shorts', 'viral shorts', 'amazing shorts', 'tech shorts', 'music shorts'];
+    const q = pool[Math.floor(Math.random() * pool.length)];
+    const more = await ytSearch(q, { type: 'short', limit: 20 });
+    const seen = new Set(state.shortsVideos.map((x) => x.videoId));
+    const fresh = (more || []).filter((x) => x?.videoId && !seen.has(x.videoId));
+    if (!fresh.length || state.tab !== 'shorts') return;
+    const startIdx = state.shortsVideos.length;
+    state.shortsVideos.push(...fresh);
+    const total = state.shortsVideos.length;
+    const feed = document.getElementById('m-shorts-feed');
+    if (!feed) return;
+    feed.querySelectorAll('.m-short-idx').forEach((el, i) => { el.textContent = `${i + 1} / ${total}`; });
+    fresh.forEach((v, k) => {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = shortSlideHtml(v, startIdx + k, total);
+      const slide = wrap.firstElementChild;
+      if (slide) {
+        feed.appendChild(slide);
+        bindShortSlide(slide, startIdx + k);
+        shortsObs?.observe(slide);
+      }
+    });
+  } catch {} finally {
+    shortsLoadingMore = false;
+  }
+}
+
+function attachShortsObserver() {
+  if (shortsObs) { shortsObs.disconnect(); shortsObs = null; }
+  const feed = document.getElementById('m-shorts-feed');
+  if (!feed) return;
+  shortsObs = new IntersectionObserver((entries) => {
+    let best = null;
+    for (const e of entries) {
+      if (e.isIntersecting && e.intersectionRatio >= 0.6) {
+        if (!best || e.intersectionRatio > best.intersectionRatio) best = e;
+      }
+    }
+    if (best) {
+      const idx = Number(best.target.dataset.shortSlide);
+      if (Number.isFinite(idx)) activateShortSlide(idx);
+    }
+  }, { root: feed, threshold: [0.6, 0.85] });
+  feed.querySelectorAll('.m-short-slide').forEach((el) => shortsObs.observe(el));
+}
+
 async function loadShorts(forceNew = false) {
+  stopActiveShort();
   const pane = document.getElementById('pane-shorts');
   pane.innerHTML = `<div class="m-loading"><div class="m-spinner"></div>Loading Shorts...</div>`;
   try {
@@ -1088,18 +1296,17 @@ async function loadShorts(forceNew = false) {
     if (!state.shortsVideos.length) {
       state.shortsVideos = await ytSearch('#shorts viral', { limit: 24 });
     }
-    pane.innerHTML = `
-      <div class="m-chips" style="padding-bottom:8px">
-        <button type="button" class="m-chip dashed" id="shorts-shuffle">↻ Shuffle Shorts</button>
-      </div>
-      ${state.shortsVideos.length ? `<div class="m-shorts-grid">${state.shortsVideos.map((v) => `
-        <div class="m-short-card" data-yt-play="${esc(v.videoId)}" data-yt-title="${esc(v.title)}" data-yt-ch="${esc(v.channel || 'Shorts')}">
-          <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
-          <div class="m-short-grad">${esc(v.title)}</div>
-        </div>`).join('')}</div>` : `<div class="m-loading">No Shorts found — tap Shuffle Shorts to retry.</div>`}`;
-    hideBrokenImgs(pane);
-    pane.querySelector('#shorts-shuffle')?.addEventListener('click', () => loadShorts(true));
-    pane.querySelectorAll('[data-yt-play]').forEach((el) => el.addEventListener('click', () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh)));
+    if (!state.shortsVideos.length) {
+      pane.innerHTML = `<div class="m-loading">No Shorts found — tap Shuffle Shorts to retry.<br><button type="button" class="m-pill-btn primary" id="shorts-shuffle" style="margin-top:12px">Shuffle Shorts</button></div>`;
+      pane.querySelector('#shorts-shuffle')?.addEventListener('click', () => loadShorts(true));
+      return;
+    }
+    shortsActiveIdx = 0;
+    const total = state.shortsVideos.length;
+    pane.innerHTML = `<div class="m-shorts-feed" id="m-shorts-feed">${state.shortsVideos.map((v, i) => shortSlideHtml(v, i, total)).join('')}</div>`;
+    pane.querySelectorAll('.m-short-slide').forEach((slide, i) => bindShortSlide(slide, i));
+    attachShortsObserver();
+    if (state.tab === 'shorts') setTimeout(() => activateShortSlide(0), 40);
   } catch (e) { pane.innerHTML = `<div class="m-loading">Couldn't load Shorts: ${esc(e.message)}</div>`; }
 }
 
@@ -1600,6 +1807,7 @@ async function playMusicTrack(queue, idx) {
     return;
   }
   if (state.watchMini) closeMiniPlayer();
+  stopActiveShort();
   const token = ++musicPlayToken;
   stopMusicEmbed();
   musicMode = 'audio';
@@ -3747,9 +3955,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.19',
+  version: '2.6.20',
   headline: "What's New in ClearTube",
   added: [
+    'Real vertical YouTube Shorts feed — swipe up/down to scroll Shorts smoothly with auto-play, tap to pause, Mute, Save & Shuffle',
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
     'Clean SVG music player controls (Play, Pause, Prev, Next, Shuffle, Close) matching the video player style',
     'Infinite scrolling restored on Home across Mobile, Tablet, iOS, TV & PC — keeps loading fresh videos as you scroll',

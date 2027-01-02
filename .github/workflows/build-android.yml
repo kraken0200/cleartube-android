@@ -433,11 +433,11 @@ jobs:
         run: |
           cat <<EOF > version.json
           {
-            "androidVersion": "2.6.19",
-            "androidVersionCode": 47,
-            "tvVersion": "2.3.18",
-            "tvVersionCode": 47,
-            "iosVersion": "2.6.19",
+            "androidVersion": "2.6.20",
+            "androidVersionCode": 48,
+            "tvVersion": "2.3.19",
+            "tvVersionCode": 48,
+            "iosVersion": "2.6.20",
             "pcVersion": "2.8.9",
             "androidUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk",
             "googleTvUrl": "https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk",
@@ -458,13 +458,13 @@ jobs:
             Automated builds of **ClearTube** (ad-free YouTube, YouTube Music & Twitch with **VOD playback**, **profile search**, Live DVR rewind, real-time Twitch chat, and **in-app auto-updater & ad-blocker rules**!).
 
             ### Direct Download Links
-            - **Android Phone / Tablet APK (`v2.6.19`):**
+            - **Android Phone / Tablet APK (`v2.6.20`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Android.apk
-            - **Google TV / Onn 4K APK (`v2.3.18`, Downloader app):**
+            - **Google TV / Onn 4K APK (`v2.3.19`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-GoogleTV.apk
-            - **Amazon Firestick APK (`v2.3.18`, Downloader app):**
+            - **Amazon Firestick APK (`v2.3.19`, Downloader app):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Firestick.apk
-            - **Apple iPhone / iPad IPA (`v2.6.19`, Unsigned — install via AltStore / SideStore / Sideloadly):**
+            - **Apple iPhone / iPad IPA (`v2.6.20`, Unsigned — install via AltStore / SideStore / Sideloadly):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-iOS-Unsigned.ipa
             - **Windows PC Installer (`v2.8.9`):**
               https://github.com/${{ github.repository }}/releases/download/android-latest/ClearTube-Windows-Setup.exe

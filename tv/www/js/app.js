@@ -219,7 +219,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.18', localVersionCode: 47, latestVersion: '',
+  localVersion: '2.3.19', localVersionCode: 48, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -472,15 +472,26 @@ function renderSidebarTwitch() {
 }
 
 function switchTab(tab, focusContent = false, push = true) {
+  if (state.tab === 'shorts' && tab !== 'shorts') {
+    stopTvShortIframe();
+  }
   if (push && state.tab !== tab) state.tabStack.push(state.tab);
   state.tab = tab;
   document.querySelectorAll('.view-pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${tab}`));
   document.querySelectorAll('.sidebar .nav-item[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  document.getElementById('tv-stage-scroll').scrollTop = 0;
+  const scroller = document.getElementById('tv-stage-scroll');
+  if (scroller) {
+    scroller.style.overflowY = tab === 'shorts' ? 'hidden' : 'auto';
+    scroller.scrollTop = 0;
+  }
   const backBtn = document.getElementById('tb-back');
   if (backBtn) backBtn.disabled = state.tabStack.length === 0 && !state.watchOpen;
 
-  if (tab === 'shorts' && !state.shortsVideos.length) loadShorts();
+  if (tab === 'shorts') {
+    if (!state.shortsVideos.length) loadShorts();
+    else { renderTvShorts(); setTimeout(() => setFocus(document.getElementById('tvs-stage-hit'), false), 50); }
+    focusContent = false;
+  }
   if (tab === 'music' && !state.musicTracks.length) { renderMusic(); loadMusic('popular music hits', false); }
   if (tab === 'twitch' && !state.twLoaded) loadTwitch('');
   if (tab === 'search') renderSearch();
@@ -788,8 +799,188 @@ async function runTvSearch(query) {
   setTimeout(() => focusFirst(document.querySelector('#pane-search .tv-ch-search-list') || document.querySelector('#pane-search .video-grid') || document.getElementById('pane-search')), 50);
 }
 
-// ---------------- SHORTS ----------------
+// ---------------- SHORTS (VERTICAL TV VIEWER WITH ARROW SCROLLING) ----------------
+let tvShortsIdx = 0;
+let tvShortMuted = false;
+let tvShortPaused = false;
+let tvShortsLoadingMore = false;
+
+function buildTvShortEmbedUrl(videoId, muted = false) {
+  const origin = (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null')
+    ? `&origin=${encodeURIComponent(window.location.origin)}`
+    : '';
+  return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3&cc_load_policy=0&modestbranding=1&enablejsapi=1&mute=${muted ? 1 : 0}${origin}`;
+}
+
+function sendTvShortCmd(func, args = []) {
+  try {
+    const f = document.getElementById('tv-short-iframe');
+    f?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+  } catch {}
+}
+
+function stopTvShortIframe() {
+  const f = document.getElementById('tv-short-iframe');
+  if (f) {
+    try { f.src = 'about:blank'; } catch {}
+    f.remove();
+  }
+  tvShortPaused = false;
+  window.__ctRefreshKeepAwake?.();
+}
+
+function toggleTvShortPlayback() {
+  const f = document.getElementById('tv-short-iframe');
+  if (!f) return;
+  tvShortPaused = !tvShortPaused;
+  sendTvShortCmd(tvShortPaused ? 'pauseVideo' : 'playVideo');
+  const pb = document.getElementById('tvs-play');
+  if (pb) pb.innerHTML = tvShortPaused ? `${ICONS.play}<span>Play</span>` : `${ICONS.pause}<span>Pause</span>`;
+  const ic = document.getElementById('tvs-state-ic');
+  if (ic) {
+    ic.innerHTML = tvShortPaused ? ICONS.pause : ICONS.play;
+    ic.classList.add('show');
+    clearTimeout(ic._t);
+    ic._t = setTimeout(() => ic.classList.remove('show'), tvShortPaused ? 900 : 480);
+  }
+  window.__ctRefreshKeepAwake?.();
+}
+
+async function loadMoreTvShorts() {
+  if (tvShortsLoadingMore || state.tab !== 'shorts') return;
+  tvShortsLoadingMore = true;
+  try {
+    const pool = ['funny shorts', 'gaming shorts', 'viral shorts', 'amazing shorts', 'tech shorts'];
+    const more = await ytSearch(pool[Math.floor(Math.random() * pool.length)], { type: 'short', limit: 20 });
+    const seen = new Set(state.shortsVideos.map((x) => x.videoId));
+    const fresh = (more || []).filter((x) => x?.videoId && !seen.has(x.videoId));
+    if (fresh.length) {
+      state.shortsVideos.push(...fresh);
+      const cnt = document.getElementById('tvs-count');
+      if (cnt) cnt.textContent = `${tvShortsIdx + 1} / ${state.shortsVideos.length}`;
+    }
+  } catch {} finally {
+    tvShortsLoadingMore = false;
+  }
+}
+
+function updateTvShortView() {
+  const v = state.shortsVideos[tvShortsIdx];
+  if (!v) return;
+  pauseAllTvMusic();
+  tvShortPaused = false;
+  const frame = document.getElementById('tvs-stage-hit');
+  if (!frame) { renderTvShorts(); return; }
+
+  const poster = document.getElementById('tvs-poster');
+  if (poster) {
+    poster.dataset.fbStep = '0';
+    poster.dataset.vid = v.videoId;
+    poster.src = v.thumbnail || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;
+    attachMusicImgFallback(poster);
+  }
+  let iframe = document.getElementById('tv-short-iframe');
+  if (iframe) { try { iframe.src = 'about:blank'; } catch {} iframe.remove(); }
+  iframe = document.createElement('iframe');
+  iframe.id = 'tv-short-iframe';
+  iframe.className = 'tv-shorts-iframe';
+  iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+  iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  iframe.src = buildTvShortEmbedUrl(v.videoId, tvShortMuted);
+  frame.appendChild(iframe);
+
+  const t = document.getElementById('tvs-title'); if (t) t.textContent = v.title || 'Short';
+  const c = document.getElementById('tvs-ch'); if (c) c.textContent = v.channel || 'Shorts';
+  const cnt = document.getElementById('tvs-count'); if (cnt) cnt.textContent = `${tvShortsIdx + 1} / ${state.shortsVideos.length}`;
+  const prevB = document.getElementById('tvs-prev'); if (prevB) prevB.disabled = tvShortsIdx <= 0;
+  const pb = document.getElementById('tvs-play'); if (pb) pb.innerHTML = `${ICONS.pause}<span>Pause</span>`;
+  const saved = store.watchLater.some((w) => w.videoId === v.videoId);
+  const sb = document.getElementById('tvs-save'); if (sb) sb.textContent = saved ? 'Saved ✓' : 'Watch Later';
+  const mb = document.getElementById('tvs-mute');
+  if (mb) mb.innerHTML = `${tvShortMuted ? ICONS.mute : ICONS.vol}<span>${tvShortMuted ? 'Muted' : 'Sound'}</span>`;
+  window.__ctRefreshKeepAwake?.();
+  if (tvShortsIdx >= state.shortsVideos.length - 3) loadMoreTvShorts();
+}
+
+function goTvShort(delta) {
+  const len = state.shortsVideos.length;
+  if (!len) return;
+  const next = Math.max(0, Math.min(len - 1, tvShortsIdx + delta));
+  if (next === tvShortsIdx) {
+    if (delta > 0) loadMoreTvShorts();
+    return;
+  }
+  tvShortsIdx = next;
+  updateTvShortView();
+}
+
+function renderTvShorts() {
+  const pane = document.getElementById('pane-shorts');
+  if (!pane) return;
+  const v = state.shortsVideos[tvShortsIdx];
+  if (!v) {
+    pane.innerHTML = `<div class="tv-loading">No Shorts found — press Shuffle Shorts to retry.<br><button type="button" class="chip primary tv-focusable" id="tvs-shuffle" style="margin-top:12px">Shuffle Shorts</button></div>`;
+    pane.querySelector('#tvs-shuffle')?.addEventListener('click', () => loadShorts(true));
+    return;
+  }
+  const saved = store.watchLater.some((w) => w.videoId === v.videoId);
+  const upSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
+  const downSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+  pane.innerHTML = `
+    <div class="tv-shorts-viewer">
+      <button type="button" class="tv-shorts-frame tv-focusable" id="tvs-stage-hit" aria-label="Short player">
+        <img class="tv-shorts-poster" id="tvs-poster" src="${esc(v.thumbnail || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`)}" data-vid="${esc(v.videoId)}" alt="" referrerpolicy="no-referrer" decoding="async">
+        <div class="tv-shorts-vignette"></div>
+        <div class="tv-shorts-state-ic" id="tvs-state-ic">${ICONS.pause}</div>
+        <div class="tv-shorts-meta">
+          <div class="tv-shorts-title" id="tvs-title">${esc(v.title)}</div>
+          <div class="tv-shorts-ch" id="tvs-ch">${esc(v.channel || 'Shorts')}</div>
+        </div>
+      </button>
+      <div class="tv-shorts-side">
+        <div class="tv-shorts-arrows">
+          <button type="button" class="tv-shorts-arrow-btn tv-focusable" id="tvs-prev" title="Previous Short" ${tvShortsIdx <= 0 ? 'disabled' : ''}>${upSvg}</button>
+          <div class="tv-shorts-count" id="tvs-count">${tvShortsIdx + 1} / ${state.shortsVideos.length}</div>
+          <button type="button" class="tv-shorts-arrow-btn tv-focusable" id="tvs-next" title="Next Short">${downSvg}</button>
+        </div>
+        <button type="button" class="chip primary tv-focusable" id="tvs-play">${ICONS.pause}<span>Pause</span></button>
+        <button type="button" class="chip tv-focusable" id="tvs-mute">${tvShortMuted ? ICONS.mute : ICONS.vol}<span>${tvShortMuted ? 'Muted' : 'Sound'}</span></button>
+        <button type="button" class="chip tv-focusable" id="tvs-save">${saved ? 'Saved ✓' : 'Watch Later'}</button>
+        <button type="button" class="chip tv-focusable" id="tvs-open">Full Player</button>
+        <button type="button" class="chip dashed tv-focusable" id="tvs-shuffle">↻ Shuffle Shorts</button>
+        <div class="tv-shorts-hint">Use <strong>▲ / ▼</strong> arrows while highlighted on the Short to scroll through Shorts.<br><strong>OK</strong> to Pause/Play · <strong>←</strong> Sidebar.</div>
+      </div>
+    </div>`;
+  hideBrokenImgs(pane);
+  pane.querySelector('#tvs-stage-hit')?.addEventListener('click', toggleTvShortPlayback);
+  pane.querySelector('#tvs-play')?.addEventListener('click', toggleTvShortPlayback);
+  pane.querySelector('#tvs-prev')?.addEventListener('click', () => goTvShort(-1));
+  pane.querySelector('#tvs-next')?.addEventListener('click', () => goTvShort(1));
+  pane.querySelector('#tvs-mute')?.addEventListener('click', (e) => {
+    tvShortMuted = !tvShortMuted;
+    sendTvShortCmd(tvShortMuted ? 'mute' : 'unMute');
+    e.currentTarget.innerHTML = `${tvShortMuted ? ICONS.mute : ICONS.vol}<span>${tvShortMuted ? 'Muted' : 'Sound'}</span>`;
+  });
+  pane.querySelector('#tvs-save')?.addEventListener('click', (e) => {
+    const cur = state.shortsVideos[tvShortsIdx];
+    if (!cur) return;
+    const idx = store.watchLater.findIndex((w) => w.videoId === cur.videoId);
+    if (idx >= 0) store.watchLater.splice(idx, 1);
+    else store.watchLater.unshift({ videoId: cur.videoId, title: cur.title, channel: cur.channel || 'Shorts', thumbnail: cur.thumbnail });
+    saveStore();
+    e.currentTarget.textContent = idx < 0 ? 'Saved ✓' : 'Watch Later';
+    toast(idx < 0 ? 'Saved to Watch Later!' : 'Removed from Watch Later');
+  });
+  pane.querySelector('#tvs-open')?.addEventListener('click', () => {
+    const cur = state.shortsVideos[tvShortsIdx];
+    if (cur) { stopTvShortIframe(); openYtVideo(cur.videoId, cur.title, cur.channel || 'Shorts'); }
+  });
+  pane.querySelector('#tvs-shuffle')?.addEventListener('click', () => loadShorts(true));
+  updateTvShortView();
+}
+
 async function loadShorts(forceNew = false) {
+  stopTvShortIframe();
   const pane = document.getElementById('pane-shorts');
   pane.innerHTML = `<div class="tv-loading"><div class="tv-spinner"></div>Loading Shorts...</div>`;
   try {
@@ -802,19 +993,9 @@ async function loadShorts(forceNew = false) {
     if (!state.shortsVideos.length) {
       state.shortsVideos = await ytSearch('#shorts viral', { limit: 25 });
     }
-    pane.innerHTML = `
-      <div class="chips-row">
-        <span class="tv-sec-title" style="margin:0 12px 0 0;line-height:36px">Shorts</span>
-        <button type="button" class="chip dashed tv-focusable" id="tv-shorts-shuffle">↻ Shuffle Shorts</button>
-      </div>
-      ${state.shortsVideos.length ? `<div class="tv-shorts-grid">${state.shortsVideos.map((v) => `
-        <button type="button" class="tv-short-card tv-focusable" data-yt-play="${esc(v.videoId)}" data-yt-t="${esc(v.title)}">
-          <img src="${esc(v.thumbnail)}" alt="" loading="lazy" decoding="async">
-          <div class="tv-short-cap">${esc(v.title)}</div>
-        </button>`).join('')}</div>` : `<div class="tv-loading">No Shorts found — press Shuffle Shorts to retry.</div>`}`;
-    hideBrokenImgs(pane);
-    pane.querySelector('#tv-shorts-shuffle')?.addEventListener('click', () => loadShorts(true));
-    pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, 'Shorts'));
+    tvShortsIdx = 0;
+    renderTvShorts();
+    if (state.tab === 'shorts') setTimeout(() => setFocus(document.getElementById('tvs-stage-hit'), false), 60);
   } catch (e) { pane.innerHTML = `<div class="tv-loading">${esc(e.message)}</div>`; }
 }
 
@@ -1379,6 +1560,7 @@ async function loadMusic(q, forceSearchTab = true) {
 async function playMusic(queue, idx) {
   const tr = queue[idx]; if (!tr) return;
   if (tr.unavailable) { toast(`"${tr.title}" is ${tr.unavailableReason || 'unavailable'}`); return; }
+  stopTvShortIframe();
   const token = ++tvMusicPlayToken;
   stopTvMusicEmbed();
   tvMusicMode = 'audio';
@@ -1729,6 +1911,7 @@ function bumpHud(video) {
 
 async function openYtVideo(videoId, title = '', channel = '') {
   lastFocused = getFocused(); destroyWatchMedia();
+  stopTvShortIframe();
   pauseAllTvMusic();
   state.watchOpen = true; state.watchSource = 'yt'; state.infoOpen = false;
   window.__ctRefreshKeepAwake?.();
@@ -1869,6 +2052,7 @@ async function openTwitchChannel(login) {
 
 async function openTwitchVod(vodIdOrUrl, fallback = {}) {
   lastFocused = getFocused(); destroyWatchMedia();
+  stopTvShortIframe();
   pauseAllTvMusic();
   state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = false;
   window.__ctRefreshKeepAwake?.();
@@ -1888,6 +2072,7 @@ async function openTwitchVod(vodIdOrUrl, fallback = {}) {
 
 async function openTwitchStream(login) {
   lastFocused = getFocused(); destroyWatchMedia();
+  stopTvShortIframe();
   pauseAllTvMusic();
   state.watchOpen = true; state.watchSource = 'twitch'; state.chatOpen = store.showChat;
   window.__ctRefreshKeepAwake?.();
@@ -3091,6 +3276,14 @@ function init() {
   };
   installSpatialNav({
     isWatchOpen: () => state.watchOpen,
+    onShortsArrow: (key, focusedEl) => {
+      if (state.tab !== 'shorts' || !state.shortsVideos.length) return false;
+      if (focusedEl?.id === 'tvs-stage-hit') {
+        goTvShort(key === 'ArrowDown' ? 1 : -1);
+        return true;
+      }
+      return false;
+    },
     onWatchArrow: (key) => {
       const ctl = state.playerCtl; if (!ctl) return false;
       const focused = getFocused();
@@ -3182,6 +3375,7 @@ function init() {
       if (document.getElementById('tv-yt-iframe')) return true;
       return true;
     }
+    if (state.tab === 'shorts' && document.getElementById('tv-short-iframe') && !tvShortPaused) return true;
     if (tvMusicMode === 'embed' && tvMusicIframe && !tvMusicEmbedPaused) return true;
     const a = document.getElementById('tv-audio-el');
     if (a && !a.paused && !a.ended) return true;
@@ -3230,9 +3424,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.18',
+  version: '2.3.19',
   headline: "What's New in ClearTube TV",
   added: [
+    'Real vertical YouTube Shorts viewer on TV — press Up/Down arrows on the Short (or the ▲/▼ buttons) to scroll through Shorts effortlessly',
     'Faster, reliable song thumbnails — strips expiring links, skips referrer blocking, and auto-rescues slow/broken covers',
     'Clean SVG music player controls (Play, Pause, Prev, Next) matching the video player style',
     'Infinite scrolling restored on Home — keeps loading fresh videos as you scroll down',
