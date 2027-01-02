@@ -255,8 +255,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.8',
-  localVersionCode: 36,
+  localVersion: '2.6.9',
+  localVersionCode: 37,
   cloudBusy: false,
   cloudLastSync: '',
   cloudShowSetup: false,
@@ -824,6 +824,61 @@ function renderChannel() {
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytTitle, el.dataset.ytCh));
 }
 
+function getMusicEndMode() {
+  return ['radio', 'loop', 'one'].includes(store.musicEndMode) ? store.musicEndMode : 'radio';
+}
+function musicEndModeLabel(mode = getMusicEndMode()) {
+  return mode === 'one' ? 'Loop Song' : mode === 'loop' ? 'Loop Playlist' : 'Auto: Recommended';
+}
+function cycleMusicEndMode() {
+  const order = ['radio', 'loop', 'one'];
+  const next = order[(order.indexOf(getMusicEndMode()) + 1) % order.length];
+  store.musicEndMode = next;
+  saveStore();
+  toast(`After last song: ${musicEndModeLabel(next)}`);
+  if (state.tab === 'music') renderMusic();
+}
+async function advanceMusicQueue(fromAuto = false) {
+  const q = state.musicQueue || [];
+  if (!q.length) return;
+  const mode = getMusicEndMode();
+  if (fromAuto && mode === 'one') {
+    const audio = document.getElementById('m-audio-el');
+    if (audio) { audio.currentTime = 0; audio.play().catch(() => {}); }
+    return;
+  }
+  if (state.musicShuffle && q.length > 1) {
+    let pick = Math.floor(Math.random() * q.length);
+    if (pick === state.musicIdx) pick = (pick + 1) % q.length;
+    playMusicTrack(q, pick);
+    return;
+  }
+  if (state.musicIdx + 1 < q.length) {
+    playMusicTrack(q, state.musicIdx + 1);
+    return;
+  }
+  if (mode === 'loop') {
+    playMusicTrack(q, 0);
+    return;
+  }
+  // Auto-radio: play recommended songs based on the playlist
+  const seed = q[Math.floor(Math.random() * q.length)] || state.musicCur;
+  const seedQuery = seed ? `${seed.artist || ''} ${seed.title || ''}`.replace(/\(.*?\)|\[.*?\]/g, '').trim() : 'popular music mix';
+  try {
+    toast('Finding recommended songs...');
+    const found = await ytmSearch(`${seedQuery} mix`);
+    const seen = new Set(q.map((t) => t.videoId));
+    const fresh = (found || []).filter((t) => t.videoId && !seen.has(t.videoId) && !t.unavailable);
+    if (fresh.length) {
+      const nextIdx = q.length;
+      state.musicQueue = [...q, ...fresh.slice(0, 12)];
+      playMusicTrack(state.musicQueue, nextIdx);
+      return;
+    }
+  } catch {}
+  if (mode === 'radio' && q.length) toast('No more recommended songs found — tap Loop Playlist to repeat.');
+}
+
 async function importMusicPlUrl(rawUrl) {
   toast('Importing YouTube Music playlist...');
   try {
@@ -934,7 +989,7 @@ function renderMusic() {
           <button type="button" class="m-icon-btn" id="mn-prev" title="Previous">⏮</button>
           <button type="button" class="m-now-play" id="mn-play">${audio?.paused ? '▶' : '⏸'}</button>
           <button type="button" class="m-icon-btn" id="mn-next" title="Next">⏭</button>
-          <button type="button" class="m-icon-btn ${state.musicRepeat ? 'active' : ''}" id="mn-rep" title="Repeat">🔁</button>
+          <button type="button" class="m-icon-btn ${getMusicEndMode() !== 'radio' ? 'active' : ''}" id="mn-rep" title="${musicEndModeLabel()}" style="font-size:0.68rem;width:auto;padding:0 10px;border-radius:999px">${musicEndModeLabel()}</button>
         </div>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">
           <button type="button" class="m-pill-btn ${isLiked ? 'primary' : ''}" id="mn-like">${isLiked ? '♥ Liked' : '♡ Like Song'}</button>
@@ -956,6 +1011,7 @@ function renderMusic() {
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
           <button type="button" class="m-pill-btn" id="mpl-back">← Playlists</button>
           <button type="button" class="m-pill-btn primary" id="mpl-play-all">▶ Play All</button>
+          <button type="button" class="m-pill-btn" id="mpl-endmode">${musicEndModeLabel()}</button>
           <button type="button" class="m-pill-btn" id="mpl-del">Delete</button>
         </div>
         <div class="m-sec-head" style="margin-top:0"><span>${esc(activePl.name)} (${activePl.items.length})</span></div>
@@ -1118,7 +1174,8 @@ function renderMusic() {
     playMusicTrack(state.musicQueue, (state.musicIdx - 1 + state.musicQueue.length) % state.musicQueue.length);
   });
   pane.querySelector('#mn-shuf')?.addEventListener('click', () => { state.musicShuffle = !state.musicShuffle; toast(state.musicShuffle ? 'Shuffle ON' : 'Shuffle OFF'); renderMusic(); });
-  pane.querySelector('#mn-rep')?.addEventListener('click', () => { state.musicRepeat = !state.musicRepeat; toast(state.musicRepeat ? 'Repeat ON' : 'Repeat OFF'); renderMusic(); });
+  pane.querySelector('#mn-rep')?.addEventListener('click', cycleMusicEndMode);
+  pane.querySelector('#mpl-endmode')?.addEventListener('click', cycleMusicEndMode);
   pane.querySelector('#mn-like')?.addEventListener('click', () => {
     const tr = state.musicCur; if (!tr) return;
     const exists = store.likedSongs.some((s) => s.videoId === tr.videoId);
@@ -3039,14 +3096,7 @@ function init() {
     if (c) c.textContent = fmtTime(audio.currentTime);
     if (d && audio.duration) d.textContent = fmtTime(audio.duration);
   });
-  audio.addEventListener('ended', () => {
-    if (state.musicRepeat) { audio.currentTime = 0; audio.play().catch(() => {}); return; }
-    if (state.musicShuffle && state.musicQueue.length > 1) {
-      playMusicTrack(state.musicQueue, Math.floor(Math.random() * state.musicQueue.length));
-      return;
-    }
-    if (state.musicIdx + 1 < state.musicQueue.length) playMusicTrack(state.musicQueue, state.musicIdx + 1);
-  });
+  audio.addEventListener('ended', () => { advanceMusicQueue(true); });
   document.getElementById('mm-open').onclick = () => {
     if (!state.musicCur) return;
     state.musicTab = 'now';
@@ -3060,11 +3110,7 @@ function init() {
     const mp = document.getElementById('mn-play');
     if (mp) mp.textContent = iconTxt;
   };
-  document.getElementById('mm-next').onclick = () => {
-    if (!state.musicQueue.length) return;
-    const nextIdx = state.musicShuffle ? Math.floor(Math.random() * state.musicQueue.length) : (state.musicIdx + 1) % state.musicQueue.length;
-    playMusicTrack(state.musicQueue, nextIdx);
-  };
+  document.getElementById('mm-next').onclick = () => { advanceMusicQueue(false); };
   document.getElementById('mm-close').onclick = () => { audio.pause(); document.getElementById('m-mini-music').style.display = 'none'; };
 
   // Save battery & mobile data when app is backgrounded
@@ -3104,9 +3150,10 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.8',
+  version: '2.6.9',
   headline: "What's New in ClearTube",
   added: [
+    'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',
     'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',
     'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs (not just Watch History)',
     'Featured big channel cards in YouTube search results (avatar, verified badge, subscribers, bio & Subscribe button)',

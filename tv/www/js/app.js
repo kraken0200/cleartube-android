@@ -196,7 +196,7 @@ const state = {
   twNextCatIdx: 0, twHasMore: true, twLoadingMore: false, twLoaded: false,
   watchOpen: false, watchSource: 'yt', watchItem: null, watchQIdx: 0,
   hudVisible: true, chatOpen: true, adsStripped: 0,
-  localVersion: '2.3.8', localVersionCode: 37, latestVersion: '',
+  localVersion: '2.3.9', localVersionCode: 38, latestVersion: '',
   cloudBusy: false, cloudLastSync: '', cloudShowSetup: false,
   updateChecking: false, updateCheckedAt: '',
   updateInfo: null, updatePct: -1, updateStatus: '',
@@ -752,6 +752,54 @@ function renderChannel() {
   pane.querySelectorAll('[data-yt-play]').forEach((el) => el.onclick = () => openYtVideo(el.dataset.ytPlay, el.dataset.ytT, el.dataset.ytC));
 }
 
+function getMusicEndMode() {
+  return ['radio', 'loop', 'one'].includes(store.musicEndMode) ? store.musicEndMode : 'radio';
+}
+function musicEndModeLabel(mode = getMusicEndMode()) {
+  return mode === 'one' ? 'Loop Song' : mode === 'loop' ? 'Loop Playlist' : 'Auto: Recommended';
+}
+function cycleMusicEndMode() {
+  const order = ['radio', 'loop', 'one'];
+  const next = order[(order.indexOf(getMusicEndMode()) + 1) % order.length];
+  store.musicEndMode = next;
+  saveStore();
+  toast(`After last song: ${musicEndModeLabel(next)}`);
+  if (state.tab === 'music') renderMusic();
+}
+async function advanceTvMusicQueue(fromAuto = false) {
+  const q = state.musicQueue || [];
+  if (!q.length) return;
+  const mode = getMusicEndMode();
+  if (fromAuto && mode === 'one') {
+    const a = document.getElementById('tv-audio-el');
+    if (a) { a.currentTime = 0; a.play().catch(() => {}); }
+    return;
+  }
+  if (state.musicIdx + 1 < q.length) {
+    playMusic(q, state.musicIdx + 1);
+    return;
+  }
+  if (mode === 'loop') {
+    playMusic(q, 0);
+    return;
+  }
+  const seed = q[Math.floor(Math.random() * q.length)] || state.musicCur;
+  const seedQuery = seed ? `${seed.artist || ''} ${seed.title || ''}`.replace(/\(.*?\)|\[.*?\]/g, '').trim() : 'popular music mix';
+  try {
+    toast('Finding recommended songs...');
+    const found = await ytmSearch(`${seedQuery} mix`);
+    const seen = new Set(q.map((t) => t.videoId));
+    const fresh = (found || []).filter((t) => t.videoId && !seen.has(t.videoId) && !t.unavailable);
+    if (fresh.length) {
+      const nextIdx = q.length;
+      state.musicQueue = [...q, ...fresh.slice(0, 12)];
+      playMusic(state.musicQueue, nextIdx);
+      return;
+    }
+  } catch {}
+  if (mode === 'radio' && q.length) toast('No more recommended songs found — switch to Loop Playlist to repeat.');
+}
+
 async function importMusicPlUrl(rawUrl) {
   toast('Importing YouTube Music playlist...');
   try {
@@ -845,6 +893,7 @@ function renderMusic() {
         <div class="chips-row">
           <button type="button" class="chip tv-focusable" id="tvpl-back">← Playlists</button>
           <button type="button" class="chip primary tv-focusable" id="tvpl-play-all">▶ Play All</button>
+          <button type="button" class="chip tv-focusable" id="tvpl-endmode">${musicEndModeLabel()}</button>
           <button type="button" class="chip tv-focusable" id="tvpl-del">Delete Playlist</button>
         </div>
         <div class="tv-sec-title" style="margin-top:0">${esc(activePl.name)} (${activePl.items.length} songs)</div>
@@ -888,6 +937,7 @@ function renderMusic() {
               <button type="button" class="chip tv-focusable" id="tvm-prev">⏮ Prev</button>
               <button type="button" class="chip primary tv-focusable" id="tvm-play">${audio?.paused ? '▶ Play' : '⏸ Pause'}</button>
               <button type="button" class="chip tv-focusable" id="tvm-next">⏭ Next</button>
+              <button type="button" class="chip tv-focusable" id="tvm-rep">${musicEndModeLabel()}</button>
               <button type="button" class="chip tv-focusable" id="tvm-like">${store.likedSongs.some((s) => s.videoId === state.musicCur.videoId) ? '♥ Liked' : '♡ Like'}</button>
               <button type="button" class="chip tv-focusable" id="tvm-add-pl">+ Add to Playlist</button>
             </div>
@@ -980,7 +1030,9 @@ function renderMusic() {
   pane.querySelectorAll('[data-tvm-addpl]').forEach((b) => b.onclick = () => openAddToPlaylistModal(list[Number(b.dataset.tvmAddpl)]));
   pane.querySelector('#tvm-add-pl')?.addEventListener('click', () => { if (state.musicCur) openAddToPlaylistModal(state.musicCur); });
   pane.querySelector('#tvm-play')?.addEventListener('click', () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); renderMusic(); });
-  pane.querySelector('#tvm-next')?.addEventListener('click', () => playMusic(state.musicQueue, (state.musicIdx + 1) % state.musicQueue.length));
+  pane.querySelector('#tvm-next')?.addEventListener('click', () => advanceTvMusicQueue(false));
+  pane.querySelector('#tvm-rep')?.addEventListener('click', cycleMusicEndMode);
+  pane.querySelector('#tvpl-endmode')?.addEventListener('click', cycleMusicEndMode);
   pane.querySelector('#tvm-prev')?.addEventListener('click', () => playMusic(state.musicQueue, (state.musicIdx - 1 + state.musicQueue.length) % state.musicQueue.length));
   pane.querySelector('#tvm-like')?.addEventListener('click', () => {
     const tr = state.musicCur;
@@ -2733,6 +2785,7 @@ function init() {
   refreshTvKeepAwake();
   setInterval(refreshTvKeepAwake, 60 * 1000);
 
+  document.getElementById('tv-audio-el')?.addEventListener('ended', () => { advanceTvMusicQueue(true); });
   setTimeout(() => document.getElementById('ct-intro')?.remove(), 1600);
   loadLocalVersion();
   setTimeout(() => showTvWhatsNew(false), 1650);
@@ -2754,9 +2807,10 @@ function init() {
 const TV_SEEN_VER_KEY = 'ct_tv_seen_ver_v1';
 const TV_GUEST_VER_KEY = 'ct_tv_guest_ver_v1';
 const TV_WHATS_NEW = {
-  version: '2.3.8',
+  version: '2.3.9',
   headline: "What's New in ClearTube TV",
   added: [
+    'Music Playlist End Mode — plays recommended songs after the last track, or toggle to Loop Playlist / Loop Song',
     'Subtitles / Captions toggle (OFF by default) — CC button right in the player & in Settings',
     'Resume anywhere — progress bars & Resume timestamps now appear on Home, Search, Channel pages, Subscriptions & Twitch VODs',
     'TV Keep-Awake — stays awake continuously while watching & for 30 min after last remote press',

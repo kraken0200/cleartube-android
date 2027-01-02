@@ -320,11 +320,16 @@ export function createMusicController({ getLocalData, setLocalData, getSettings,
     syncTransportUi();
   }
 
+  function endModeLabel() {
+    return m.repeat === 'one' ? 'Loop Song' : m.repeat === 'all' ? 'Loop Playlist' : 'Auto: Recommended';
+  }
+
   function cycleRepeat() {
     const order = ['off', 'all', 'one'];
     m.repeat = order[(order.indexOf(m.repeat) + 1) % order.length];
-    toast(`Repeat: ${m.repeat === 'one' ? 'One' : m.repeat === 'all' ? 'All' : 'Off'}`);
+    toast(`After last song: ${endModeLabel()}`);
     syncTransportUi();
+    if (getActiveView() === 'music' && m.subTab === 'playlists') render();
   }
 
   function prefetchNextTrack() {
@@ -1045,6 +1050,10 @@ export function createMusicController({ getLocalData, setLocalData, getSettings,
           <input type="text" id="m-pl-name" class="local-input" style="flex:1;min-width:180px" placeholder="New music playlist name..." required>
           <button type="submit" class="btn btn-primary">${icon('plus')}<span>Create Playlist</span></button>
         </form>
+        <div class="watch-meta-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <span class="video-meta" style="margin:0">When a playlist reaches its last song:</span>
+          <button type="button" class="btn ${m.repeat !== 'off' ? 'btn-primary' : ''}" id="btn-m-endmode">${icon('repeat')}<span>${endModeLabel()}</span></button>
+        </div>
         <form id="m-import-pl-form" class="watch-meta-card" style="display:flex;gap:8px;flex-wrap:wrap">
           <input type="text" id="m-pl-url" class="local-input" style="flex:1;min-width:220px" placeholder="Paste YouTube Music playlist URL or ID..." required>
           <button type="submit" class="btn btn-primary">${icon('upload')}<span>Import URL</span></button>
@@ -1117,9 +1126,21 @@ export function createMusicController({ getLocalData, setLocalData, getSettings,
     `;
 
     // Wire header & nav
-    pane.querySelector('#m-search-form')?.addEventListener('submit', (e) => {
+    pane.querySelector('#m-search-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      runSearch(pane.querySelector('#m-search-input')?.value || '', m.searchFilter);
+      const raw = (pane.querySelector('#m-search-input')?.value || '').trim();
+      if (/youtube\.com\/playlist\?list=|music\.youtube\.com\/playlist\?list=/i.test(raw)) {
+        toast('Importing YouTube Music playlist...');
+        const res = await window.clearTube.music.importPlaylist(raw);
+        if (res?.ok && res.data) {
+          setLocalData(res.data);
+          toast(`Imported "${res.title}" (${res.count} songs)!`);
+          m.subTab = 'playlists';
+          render();
+        } else toast(res?.error || 'Import failed');
+        return;
+      }
+      runSearch(raw, m.searchFilter);
     });
     pane.querySelectorAll('[data-m-tab]').forEach((b) => b.addEventListener('click', () => {
       m.subTab = b.dataset.mTab;
@@ -1242,6 +1263,7 @@ export function createMusicController({ getLocalData, setLocalData, getSettings,
         toast(`Created "${name}"`);
         render();
       });
+      pane.querySelector('#btn-m-endmode')?.addEventListener('click', cycleRepeat);
       pane.querySelector('#m-import-pl-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const url = pane.querySelector('#m-pl-url')?.value || '';
