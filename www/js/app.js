@@ -277,8 +277,8 @@ const state = {
   watchMini: false,
   watchQualityIdx: 0,
   adsStripped: 0,
-  localVersion: '2.6.13',
-  localVersionCode: 41,
+  localVersion: '2.6.14',
+  localVersionCode: 42,
   offlineList: [],
   offlineDownloadingId: '',
   offlinePct: -1,
@@ -3366,7 +3366,7 @@ function init() {
 const SEEN_VER_KEY = 'ct_mobile_seen_ver_v1';
 const GUEST_VER_KEY = 'ct_mobile_guest_ver_v1';
 const WHATS_NEW = {
-  version: '2.6.13',
+  version: '2.6.14',
   headline: "What's New in ClearTube",
   added: [
     'Simplified Twitch stream cards — single clean Profile button under each stream to visit their channel & follow',
